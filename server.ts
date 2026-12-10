@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
-import { createServer as createViteServer } from 'vite';
+import { ensureSeeded } from './src/db/seed.ts';
 import {
   optionalAuth,
   requireAdmin,
@@ -85,6 +85,10 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
 
   app.use(
     '/uploads',
@@ -728,6 +732,7 @@ async function startServer() {
 
   // Frontend serving (Vite dev middleware in development, static dist in production)
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -743,6 +748,9 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`MEDIA CLUB Collection server running on http://0.0.0.0:${PORT}`);
+    ensureSeeded().catch((err) => {
+      console.error('Initial database bootstrap deferred:', err instanceof Error ? err.message : err);
+    });
   });
 }
 

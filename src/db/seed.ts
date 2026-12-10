@@ -1,12 +1,113 @@
 import { count } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, pool } from './index.ts';
 import { events, projects, vaultAssets } from './schema.ts';
 
 let seedPromise: Promise<void> | null = null;
 let seeded = false;
 
+async function ensureDatabaseSchema(): Promise<void> {
+  const { rows } = await pool.query<{
+    users_tbl: string | null;
+    events_tbl: string | null;
+    projects_tbl: string | null;
+    credits_tbl: string | null;
+    vault_tbl: string | null;
+  }>(`
+    SELECT
+      to_regclass('public.users') AS users_tbl,
+      to_regclass('public.events') AS events_tbl,
+      to_regclass('public.projects') AS projects_tbl,
+      to_regclass('public.project_credits') AS credits_tbl,
+      to_regclass('public.vault_assets') AS vault_tbl
+  `);
+
+  const status = rows[0];
+  if (
+    status?.users_tbl &&
+    status?.events_tbl &&
+    status?.projects_tbl &&
+    status?.credits_tbl &&
+    status?.vault_tbl
+  ) {
+    return;
+  }
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      uid TEXT UNIQUE,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      avatar_url TEXT,
+      branch TEXT NOT NULL DEFAULT 'Media & Design',
+      graduation_year TEXT NOT NULL DEFAULT '2027',
+      club_title TEXT NOT NULL DEFAULT 'Contributor',
+      bio TEXT NOT NULL DEFAULT '',
+      college_id TEXT,
+      portfolio_url TEXT,
+      instagram_url TEXT,
+      linkedin_url TEXT,
+      github_url TEXT,
+      member_tier TEXT NOT NULL DEFAULT 'general_viewer',
+      role TEXT NOT NULL DEFAULT 'student',
+      is_club_member BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS events (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      academic_year TEXT NOT NULL,
+      event_date TEXT NOT NULL,
+      description TEXT NOT NULL,
+      cover_image_url TEXT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS projects (
+      id SERIAL PRIMARY KEY,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
+      academic_year TEXT NOT NULL,
+      project_date TEXT NOT NULL,
+      media_type TEXT NOT NULL,
+      media_url TEXT NOT NULL,
+      thumbnail_url TEXT,
+      raw_drive_url TEXT,
+      tools_used TEXT[] NOT NULL DEFAULT '{}'::text[],
+      description TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      is_featured BOOLEAN NOT NULL DEFAULT FALSE,
+      submitted_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS project_credits (
+      id SERIAL PRIMARY KEY,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contribution_role TEXT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS vault_assets (
+      id SERIAL PRIMARY KEY,
+      title TEXT NOT NULL,
+      asset_type TEXT NOT NULL,
+      description TEXT NOT NULL,
+      asset_url TEXT,
+      metadata_json JSONB,
+      created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+  `);
+}
+
 async function runSeedInternal(): Promise<void> {
   if (seeded) return;
+
+  await ensureDatabaseSchema();
 
   const [{ value: existingEventCount }] = await db.select({ value: count() }).from(events);
   if (existingEventCount > 0) {
