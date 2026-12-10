@@ -1,0 +1,6 @@
+{
+  "name": "FRAME Media Collective",
+  "description": "College Media Club Showcase & Internal Asset Archive featuring curated posters, aftermovies, event photography, creator portfolios, a members-only Brand Vault, and an Admin Moderation Dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
