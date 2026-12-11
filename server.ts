@@ -817,9 +817,19 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`MEDIA CLUB Collection server running on http://0.0.0.0:${PORT}`);
-    ensureSeeded().catch((err) => {
-      console.error('Initial database bootstrap deferred:', err instanceof Error ? err.message : err);
-    });
+    console.log(
+      '[DB Bootstrap] Starting PostgreSQL schema auto-migration (ALTER TABLE IF NOT EXISTS) and idempotent seed...',
+    );
+    ensureSeeded()
+      .then(() => {
+        console.log('[DB Bootstrap] Schema auto-migration and 14-member club seed ready.');
+      })
+      .catch((err) => {
+        console.error(
+          '[DB Bootstrap] Initial database migration/seed failed:',
+          err instanceof Error ? err.message : err,
+        );
+      });
   });
 }
 

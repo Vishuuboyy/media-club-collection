@@ -46,6 +46,20 @@ export function isPrimarySocialMediaManagerEmail(email: string | null | undefine
   return email.trim().toLowerCase() === PRIMARY_SOCIAL_MEDIA_MANAGER_EMAIL;
 }
 
+export function isBootstrapAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const cleaned = email.trim().toLowerCase();
+  if (isPrimarySocialMediaManagerEmail(cleaned)) return true;
+  if (cleaned === 's230743@rguktsklm.ac.in') return true;
+  const localPart = cleaned.split('@')[0] ?? '';
+  if (localPart.includes('vishuuboyy') || localPart.includes('thotavishal')) return true;
+  const extraAdmins = (process.env.ADDITIONAL_ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return extraAdmins.includes(cleaned);
+}
+
 export class ProtectedAccountError extends Error {
   constructor(message: string) {
     super(message);
@@ -127,6 +141,8 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
     const normalizedEmail = input.email.trim().toLowerCase();
     const isPrimaryManager =
       input.emailVerified && isPrimarySocialMediaManagerEmail(normalizedEmail);
+    const isBootstrapAdmin =
+      input.emailVerified && isBootstrapAdminEmail(normalizedEmail);
 
     const existingByUid = await db
       .select()
@@ -140,7 +156,12 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
         isPrimaryManager ||
         isPrimarySocialMediaManagerEmail(current.email) ||
         isPrimarySocialMediaManagerEmail(current.personalMail);
-      const normalizedCurrentRole: UserRole = isPrimaryRecord
+      const isGuaranteedAdmin =
+        isPrimaryRecord ||
+        isBootstrapAdmin ||
+        isBootstrapAdminEmail(current.email) ||
+        isBootstrapAdminEmail(current.personalMail);
+      const normalizedCurrentRole: UserRole = isGuaranteedAdmin
         ? 'admin'
         : normalizeUserRole(current.role, current.memberTier);
       const hasCustomAvatar = Boolean(
@@ -203,7 +224,12 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
           isPrimaryManager ||
           isPrimarySocialMediaManagerEmail(existing.email) ||
           isPrimarySocialMediaManagerEmail(existing.personalMail);
-        const linkedRole: UserRole = isPrimaryRecord
+        const isGuaranteedAdmin =
+          isPrimaryRecord ||
+          isBootstrapAdmin ||
+          isBootstrapAdminEmail(existing.email) ||
+          isBootstrapAdminEmail(existing.personalMail);
+        const linkedRole: UserRole = isGuaranteedAdmin
           ? 'admin'
           : normalizeUserRole(existing.role, existing.memberTier);
         const [linked] = await db
@@ -222,8 +248,8 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
       }
     }
 
-    // Only auto-provision the primary Admin account; all other members must be added by an Admin.
-    if (!isPrimaryManager) {
+    // Auto-provision primary Main Admin or verified owner admin accounts; all other members must be added by an Admin.
+    if (!isPrimaryManager && !isBootstrapAdmin) {
       return null;
     }
 
@@ -353,10 +379,9 @@ export async function getArchiveStats() {
         .where(eq(projects.status, 'approved')),
       db.select({ count: sql<number>`count(*)::int` }).from(events),
       db
-        .select({ count: sql<number>`count(distinct ${projectCredits.userId})::int` })
-        .from(projectCredits)
-        .innerJoin(projects, eq(projectCredits.projectId, projects.id))
-        .where(eq(projects.status, 'approved')),
+        .select({ count: sql<number>`count(*)::int` })
+        .from(users)
+        .where(inArray(users.role, VALID_ROLES)),
     ]);
 
     return {
