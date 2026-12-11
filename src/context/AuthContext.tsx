@@ -10,6 +10,7 @@ interface AuthContextValue {
   accessDeniedError: string | null;
   loading: boolean;
   signingIn: boolean;
+  isMainAdmin: boolean;
   isAdmin: boolean;
   isCoordinator: boolean;
   isClubMember: boolean;
@@ -79,7 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await syncProfile(auth.currentUser);
   }, [syncProfile]);
 
-  const isAdmin = profile?.role === 'admin';
+  const isMainAdmin = Boolean(profile?.isPrimaryManager);
+  const isAdmin = profile?.role === 'admin' || isMainAdmin;
   const isCoordinator = profile?.role === 'coordinator';
   const isClubMember = Boolean(
     profile && (profile.role === 'admin' || profile.role === 'coordinator' || profile.role === 'member'),
@@ -93,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accessDeniedError,
         loading,
         signingIn,
+        isMainAdmin,
         isAdmin,
         isCoordinator,
         isClubMember,

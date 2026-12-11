@@ -326,8 +326,8 @@ export function HomePage() {
               Collective
             </h2>
             <p className="text-sm text-[#DFB4BA] max-w-lg mx-auto pt-2">
-              Tap or click any hanging press pass to inspect their College ID, department, and
-              social portfolio links.
+              Hover any role emblem to see their craft, or click any hanging pass to flip for
+              College ID, socials, and full portfolio.
             </p>
           </div>
 

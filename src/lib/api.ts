@@ -25,11 +25,17 @@ export async function fetchMyProfile(): Promise<UserProfile> {
 export interface ProfileCardPatch {
   name?: string;
   branch?: string;
+  branchYear?: string;
   graduationYear?: string;
   bio?: string;
   collegeId?: string | null;
+  clgId?: string | null;
+  clgMail?: string;
+  personalMail?: string | null;
+  mobileNo?: string | null;
   avatarUrl?: string | null;
   portfolioUrl?: string | null;
+  otherLinkUrl?: string | null;
   instagramUrl?: string | null;
   linkedinUrl?: string | null;
   githubUrl?: string | null;
@@ -185,7 +191,7 @@ export async function createAdminUser(
   payload: ProfileCardPatch & {
     name: string;
     email: string;
-    role: 'member' | 'coordinator';
+    role: UserRole;
     clubTitle?: string;
   },
 ): Promise<UserProfile> {

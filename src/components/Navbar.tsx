@@ -121,15 +121,20 @@ export function Navbar() {
                   <div className="px-2.5 py-2 border-b border-[#FFF6F7]/14">
                     <p className="text-sm font-semibold text-[#FFF6F7] truncate">{profile.name}</p>
                     <p className="text-xs text-[#DFB4BA] truncate mt-0.5">{profile.email}</p>
-                    <p className="text-xs text-[#FF6B73] font-medium mt-1.5">
+                    <p className="text-[11px] font-mono uppercase tracking-wider text-[#F6DFA2] font-medium mt-1.5">
                       {profile.isPrimaryManager
-                        ? 'Primary Admin'
+                        ? 'MAIN ADMIN'
                         : profile.role === 'admin'
-                          ? 'Admin'
+                          ? 'ADMIN'
                           : profile.role === 'coordinator'
-                            ? 'Coordinator'
-                            : 'Member'}
+                            ? 'COORDINATOR'
+                            : 'MEMBER'}
                     </p>
+                    {profile.clubTitle && (
+                      <p className="text-[10px] font-mono uppercase tracking-wider text-[#FF6B73] truncate mt-0.5">
+                        {profile.clubTitle}
+                      </p>
+                    )}
                   </div>
                   <div className="pt-2 flex flex-col gap-1">
                     <Link

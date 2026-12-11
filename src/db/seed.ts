@@ -1,9 +1,134 @@
-import { count } from 'drizzle-orm';
+import { count, eq, or, sql } from 'drizzle-orm';
 import { db, pool } from './index.ts';
-import { events, projects, vaultAssets } from './schema.ts';
+import { events, projects, users, vaultAssets } from './schema.ts';
+import { resolveClubCraftRole, type ClubCraftRole, type UserRole } from '../types.ts';
 
 let seedPromise: Promise<void> | null = null;
 let seeded = false;
+
+interface InitialClubMemberSeed {
+  clgId: string;
+  name: string;
+  branchYear: string;
+  clgMail: string;
+  mobileNo: string;
+  craftRole: ClubCraftRole;
+}
+
+const INITIAL_CLUB_MEMBERS: InitialClubMemberSeed[] = [
+  {
+    clgId: 'S230744',
+    name: 'PRANAV',
+    branchYear: 'CSE - E2',
+    clgMail: 's230744@rguktsklm.ac.in',
+    mobileNo: '9014988896',
+    craftRole: 'PHOTOGRAPHER',
+  },
+  {
+    clgId: 'S240899',
+    name: 'CHERUKURI DEEPIKA CHOWDARY',
+    branchYear: 'CSE - E1',
+    clgMail: 's240899@rguktsklm.ac.in',
+    mobileNo: '9398743377',
+    craftRole: 'VIDEOGRAPHER & VIDEO EDITOR',
+  },
+  {
+    clgId: 'S231166',
+    name: 'ARIGA ALEX JONES',
+    branchYear: 'CSE - E2',
+    clgMail: 's231166@rguktsklm.ac.in',
+    mobileNo: '9441541816',
+    craftRole: 'PHOTOGRAPHER',
+  },
+  {
+    clgId: 'S240343',
+    name: 'YASVANTH MUTCHETI',
+    branchYear: 'ECE - E1',
+    clgMail: 's240343@rguktsklm.ac.in',
+    mobileNo: '8019951254',
+    craftRole: 'GRAPHIC DESIGNER',
+  },
+  {
+    clgId: 'S241285',
+    name: 'EERNALA YAGHNA VENKATA SWARUP',
+    branchYear: 'CSE - E1',
+    clgMail: 's241285@rguktsklm.ac.in',
+    mobileNo: '7780236304',
+    craftRole: 'VIDEOGRAPHER & VIDEO EDITOR',
+  },
+  {
+    clgId: 'S240191',
+    name: 'BIJAY BEHARDOLAY',
+    branchYear: 'EEE - E1',
+    clgMail: 's240191@rguktsklm.ac.in',
+    mobileNo: '7396594114',
+    craftRole: 'VIDEOGRAPHER & VIDEO EDITOR',
+  },
+  {
+    clgId: 'S210916',
+    name: 'VIKAS CHINTAGUNTA',
+    branchYear: 'ECE - E3',
+    clgMail: 's210916@rguktsklm.ac.in',
+    mobileNo: '8247328266',
+    craftRole: 'VIDEOGRAPHER & VIDEO EDITOR',
+  },
+  {
+    clgId: 'S240148',
+    name: 'K.S.K.MAHA LAKSHMI',
+    branchYear: 'CSE - E1',
+    clgMail: 's240148@rguktsklm.ac.in',
+    mobileNo: '8897757407',
+    craftRole: 'GRAPHIC DESIGNER',
+  },
+  {
+    clgId: 'O230453',
+    name: 'CHINTALAPUDI AMRUTHA VARSHINI',
+    branchYear: 'CSE - E2',
+    clgMail: 'o230453@rguktsklm.ac.in',
+    mobileNo: '9392307464',
+    craftRole: 'GRAPHIC DESIGNER',
+  },
+  {
+    clgId: 'S240232',
+    name: 'JOSHNA',
+    branchYear: 'CSE - E1',
+    clgMail: 's240232@rguktsklm.ac.in',
+    mobileNo: '9949429354',
+    craftRole: 'PHOTOGRAPHER',
+  },
+  {
+    clgId: 'S220854',
+    name: 'M.MALLESWARI',
+    branchYear: 'ECE - E3',
+    clgMail: 's220854@rguktsklm.ac.in',
+    mobileNo: '9390221603',
+    craftRole: 'VIDEOGRAPHER & VIDEO EDITOR',
+  },
+  {
+    clgId: 'S241038',
+    name: 'UPPU MEGHANA RAMYA SRI',
+    branchYear: 'CSE - E1',
+    clgMail: 's241038@rguktsklm.ac.in',
+    mobileNo: '7989452504',
+    craftRole: 'GRAPHIC DESIGNER',
+  },
+  {
+    clgId: 'S230582',
+    name: 'SATYA',
+    branchYear: 'CSE - E2',
+    clgMail: 's230582@rguktsklm.ac.in',
+    mobileNo: '8885313576',
+    craftRole: 'PHOTOGRAPHER',
+  },
+  {
+    clgId: 'S240427',
+    name: 'BHANU PRAKASH',
+    branchYear: 'CSE - E1',
+    clgMail: 's240427@rguktsklm.ac.in',
+    mobileNo: '9949636833',
+    craftRole: 'VIDEOGRAPHER & VIDEO EDITOR',
+  },
+];
 
 async function ensureDatabaseSchema(): Promise<void> {
   const { rows } = await pool.query<{
@@ -38,10 +163,12 @@ async function ensureDatabaseSchema(): Promise<void> {
       uid TEXT UNIQUE,
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
+      personal_mail TEXT,
+      mobile_no TEXT,
       avatar_url TEXT,
-      branch TEXT NOT NULL DEFAULT 'Media & Design',
+      branch TEXT NOT NULL DEFAULT 'MEDIA & DESIGN',
       graduation_year TEXT NOT NULL DEFAULT '2027',
-      club_title TEXT NOT NULL DEFAULT 'Club Member',
+      club_title TEXT NOT NULL DEFAULT 'CONTENT CREATOR',
       bio TEXT NOT NULL DEFAULT '',
       college_id TEXT,
       portfolio_url TEXT,
@@ -104,10 +231,101 @@ async function ensureDatabaseSchema(): Promise<void> {
   `);
 }
 
+async function seedInitialClubMembers(): Promise<void> {
+  // 1. Idempotently upsert the 14 pre-seeded club members (matching on clgId or clgMail)
+  for (const member of INITIAL_CLUB_MEMBERS) {
+    const clgId = member.clgId.trim().toUpperCase();
+    const name = member.name.trim().toUpperCase();
+    const branchYear = member.branchYear.trim().toUpperCase();
+    const clgMail = member.clgMail.trim().toLowerCase();
+    const mobileNo = member.mobileNo.trim();
+    const craftRole = member.craftRole.trim().toUpperCase();
+
+    const existingRows = await db
+      .select()
+      .from(users)
+      .where(
+        or(
+          sql`upper(coalesce(${users.collegeId}, '')) = ${clgId}`,
+          sql`lower(${users.email}) = ${clgMail}`,
+        ),
+      )
+      .limit(1);
+
+    if (existingRows.length === 0) {
+      await db
+        .insert(users)
+        .values({
+          name,
+          email: clgMail,
+          collegeId: clgId,
+          branch: branchYear,
+          mobileNo,
+          clubTitle: craftRole,
+          role: 'member',
+          memberTier: 'member',
+          isClubMember: true,
+        })
+        .onConflictDoNothing();
+    } else {
+      const existing = existingRows[0];
+      const isStubRecord =
+        !existing.collegeId ||
+        existing.name.trim().toUpperCase() === `${clgId} MEMBER` ||
+        !existing.mobileNo;
+
+      if (isStubRecord) {
+        const updateSet: Partial<typeof users.$inferInsert> = {
+          collegeId: existing.collegeId ? existing.collegeId.trim().toUpperCase() : clgId,
+          mobileNo: existing.mobileNo || mobileNo,
+          isClubMember: true,
+        };
+        if (!existing.collegeId || existing.name.trim().toUpperCase() === `${clgId} MEMBER`) {
+          updateSet.name = name;
+          updateSet.branch = branchYear;
+          updateSet.clubTitle = craftRole;
+        }
+        await db.update(users).set(updateSet).where(eq(users.id, existing.id));
+      }
+    }
+  }
+
+  // 2. Normalize existing user rows (name, collegeId, branch, clubTitle) to ALL UPPERCASE
+  const allUsers = await db.select().from(users);
+  for (const u of allUsers) {
+    const upperName = u.name.trim().toUpperCase();
+    const upperClgId = u.collegeId ? u.collegeId.trim().toUpperCase() : null;
+    const upperBranch = (u.branch || 'MEDIA & DESIGN').trim().toUpperCase();
+    const normalizedRole =
+      u.role === 'admin' || u.role === 'coordinator' || u.role === 'member'
+        ? (u.role as UserRole)
+        : 'member';
+    const upperCraftRole = resolveClubCraftRole(u.clubTitle, normalizedRole);
+
+    if (
+      u.name !== upperName ||
+      u.collegeId !== upperClgId ||
+      u.branch !== upperBranch ||
+      u.clubTitle !== upperCraftRole
+    ) {
+      await db
+        .update(users)
+        .set({
+          name: upperName,
+          collegeId: upperClgId,
+          branch: upperBranch,
+          clubTitle: upperCraftRole,
+        })
+        .where(eq(users.id, u.id));
+    }
+  }
+}
+
 async function runSeedInternal(): Promise<void> {
   if (seeded) return;
 
   await ensureDatabaseSchema();
+  await seedInitialClubMembers();
 
   const [{ value: existingEventCount }] = await db.select({ value: count() }).from(events);
   if (existingEventCount > 0) {

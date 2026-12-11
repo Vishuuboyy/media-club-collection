@@ -10,16 +10,17 @@ import {
   Linkedin,
 } from 'lucide-react';
 import { fetchCreatorPortfolio } from '../lib/api.ts';
-import type { ProjectItem, UserProfile } from '../types.ts';
+import { resolveClubCraftRole, type ProjectItem, type UserProfile } from '../types.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { MemberIdCard } from '../components/MemberIdCard.tsx';
+import { ClubRoleEmblem } from '../components/ClubRoleEmblem.tsx';
 import { ProjectCard } from '../components/ProjectCard.tsx';
 import { ProjectDetailModal } from '../components/ProjectDetailModal.tsx';
 import { EditIdCardModal } from '../components/EditIdCardModal.tsx';
 
 export function CreatorPortfolioPage() {
   const { id } = useParams<{ id: string }>();
-  const { profile, isAdmin, refreshProfile } = useAuth();
+  const { profile, isAdmin, isMainAdmin, refreshProfile } = useAuth();
   const [creator, setCreator] = useState<UserProfile | null>(null);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,21 +59,33 @@ export function CreatorPortfolioPage() {
   }, [id]);
 
   const canEditThisCard = Boolean(
-    creator && (isAdmin || (profile && profile.id === creator.id)),
+    creator &&
+      ((profile && profile.id === creator.id) ||
+        isMainAdmin ||
+        (isAdmin && !creator.isPrimaryManager && creator.role !== 'admin')),
   );
+
+  const craftRole = creator ? resolveClubCraftRole(creator.clubTitle, creator.role) : null;
+  const isAdminTier = Boolean(creator && (creator.isPrimaryManager || creator.role === 'admin'));
+  const displayName = creator ? creator.name.trim().toUpperCase() : '';
+  const displayClgId = creator ? (creator.clgId ?? creator.collegeId ?? '').trim().toUpperCase() : '';
+  const displayBranchYear = creator
+    ? (creator.branchYear ?? creator.branch ?? 'MEDIA & DESIGN').trim().toUpperCase()
+    : '';
+  const displayOtherLink = creator ? creator.otherLinkUrl ?? creator.portfolioUrl : null;
 
   const socialButtons = creator
     ? ([
-        creator.instagramUrl
-          ? { label: 'Instagram', url: creator.instagramUrl, icon: Instagram }
-          : null,
         creator.linkedinUrl
           ? { label: 'LinkedIn', url: creator.linkedinUrl, icon: Linkedin }
           : null,
-        creator.githubUrl ? { label: 'GitHub', url: creator.githubUrl, icon: Github } : null,
-        creator.portfolioUrl
-          ? { label: 'External Portfolio', url: creator.portfolioUrl, icon: Globe }
+        creator.instagramUrl
+          ? { label: 'Instagram', url: creator.instagramUrl, icon: Instagram }
           : null,
+        displayOtherLink
+          ? { label: 'Portfolio / Link', url: displayOtherLink, icon: Globe }
+          : null,
+        creator.githubUrl ? { label: 'GitHub', url: creator.githubUrl, icon: Github } : null,
       ].filter(Boolean) as Array<{ label: string; url: string; icon: typeof Globe }>)
     : [];
 
@@ -83,12 +96,12 @@ export function CreatorPortfolioPage() {
         className="inline-flex items-center gap-2 text-sm text-[#DFB4BA] hover:text-white transition-colors mb-8"
       >
         <ArrowLeft className="w-4 h-4" />
-        <span>Back to Creators Directory</span>
+        <span>Back to Crew Directory</span>
       </Link>
 
       {loading ? (
         <div className="h-64 rounded-3xl bg-[#FFF6F7]/[0.06] animate-pulse" />
-      ) : error || !creator ? (
+      ) : error || !creator || !craftRole ? (
         <div className="studio-surface glass-card-3d rounded-3xl p-12 text-center space-y-3">
           <p className="font-display text-2xl font-semibold text-white">Creator not found</p>
           <p className="text-sm text-[#DFB4BA]">{error}</p>
@@ -102,6 +115,7 @@ export function CreatorPortfolioPage() {
                 index={Math.max(0, creator.id - 1)}
                 showHanger={false}
                 staggerTilt={false}
+                disableNavigation
                 canEdit={canEditThisCard}
                 onEdit={() => setEditingOpen(true)}
               />
@@ -110,21 +124,35 @@ export function CreatorPortfolioPage() {
             <div className="lg:col-span-8 studio-surface glass-card-3d rounded-3xl p-6 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-1.5">
-                  <p className="text-xs font-medium">
-                    <span className="text-[#FF6B73]">{creator.clubTitle}</span>
-                    {' · '}
-                    <span className="text-[#DFB4BA]">
-                      {creator.isPrimaryManager
-                        ? 'Primary Admin'
-                        : creator.role === 'admin'
-                          ? 'Admin'
-                          : creator.role === 'coordinator'
-                            ? 'Coordinator'
-                            : 'Member'}
+                  <div className="flex items-center gap-2 text-xs font-medium">
+                    <ClubRoleEmblem
+                      craftRole={craftRole}
+                      className={`w-4 h-4 shrink-0 ${
+                        isAdminTier ? 'text-[#E8C97F]' : 'text-[#EAECEF]'
+                      }`}
+                    />
+                    <span className={isAdminTier ? 'text-[#E8C97F]' : 'text-[#EAECEF]'}>
+                      {craftRole}
                     </span>
-                  </p>
-                  <h1 className="font-display text-3xl sm:text-5xl font-bold text-white tracking-tight">
-                    {creator.name}
+                    <span aria-hidden="true" className="text-[#DFB4BA]/50">
+                      ·
+                    </span>
+                    <span
+                      className={`font-mono uppercase tracking-wider ${
+                        isAdminTier ? 'text-[#F6DFA2]' : 'text-[#DFB4BA]'
+                      }`}
+                    >
+                      {creator.isPrimaryManager
+                        ? 'MAIN ADMIN'
+                        : creator.role === 'admin'
+                          ? 'ADMIN'
+                          : creator.role === 'coordinator'
+                            ? 'COORDINATOR'
+                            : 'MEMBER'}
+                    </span>
+                  </div>
+                  <h1 className="font-display text-3xl sm:text-5xl font-bold text-white tracking-tight uppercase">
+                    {displayName}
                   </h1>
                 </div>
 
@@ -135,7 +163,11 @@ export function CreatorPortfolioPage() {
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-[#FFF0F2] text-[#280308] text-xs font-semibold shadow-lg transition-colors cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit ID Card</span>
+                    <span>
+                      {profile && profile.id === creator.id
+                        ? 'Edit My Pass / Social Links'
+                        : 'Edit Crew Pass'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -143,23 +175,23 @@ export function CreatorPortfolioPage() {
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="rounded-2xl bg-[#220307]/75 border border-[#FFF6F7]/14 p-3.5 shadow-inner">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-[#DFB4BA]">
-                    College ID
+                    CLG ID
                   </p>
-                  <p className="text-sm font-mono font-semibold text-white mt-1">
-                    {creator.collegeId || 'Not Set'}
+                  <p className="text-sm font-mono font-semibold text-white uppercase mt-1">
+                    {displayClgId || 'NOT SET'}
                   </p>
                 </div>
                 <div className="rounded-2xl bg-[#220307]/75 border border-[#FFF6F7]/14 p-3.5 shadow-inner">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-[#DFB4BA]">
-                    Department &amp; Class
+                    BRANCH &amp; YEAR
                   </p>
-                  <p className="text-sm text-[#FFF6F7] mt-1 truncate">
-                    {creator.branch} · {creator.graduationYear}
+                  <p className="text-sm font-mono text-[#FFF6F7] uppercase mt-1 truncate">
+                    {displayBranchYear}
                   </p>
                 </div>
                 <div className="rounded-2xl bg-[#220307]/75 border border-[#FFF6F7]/14 p-3.5 col-span-2 sm:col-span-1 shadow-inner">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-[#DFB4BA]">
-                    Archive Credits
+                    ARCHIVE CREDITS
                   </p>
                   <p className="text-sm font-mono tabular-nums text-[#FF6B73] font-semibold mt-1">
                     {projects.length} {projects.length === 1 ? 'Project' : 'Projects'}
@@ -240,7 +272,8 @@ export function CreatorPortfolioPage() {
 
       <EditIdCardModal
         target={editingOpen ? creator : null}
-        isAdminEdit={Boolean(isAdmin && creator && creator.id !== profile?.id)}
+        isAdminEdit={isAdmin}
+        isMainAdmin={isMainAdmin}
         onClose={() => setEditingOpen(false)}
         onSaved={(updated) => {
           setCreator((prev) => (prev ? { ...prev, ...updated } : updated));

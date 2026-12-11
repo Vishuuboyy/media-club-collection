@@ -30,6 +30,7 @@ import {
   listVaultAssets,
   normalizeUserRole,
   ProtectedAccountError,
+  serializeUserRecord,
   updateOwnUserProfile,
   updateProjectByAdmin,
   updateUserPermissionsByAdmin,
@@ -41,7 +42,7 @@ import {
   sanitizeSafeUrl,
   slugify,
 } from './src/lib/validation.ts';
-import { PROJECT_CATEGORIES, type UserRole } from './src/types.ts';
+import { PROJECT_CATEGORIES, resolveClubCraftRole, type UserRole } from './src/types.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
@@ -100,18 +101,21 @@ async function startServer() {
     express.static(UPLOADS_DIR),
   );
 
+  const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
   function parseProfileCardPatch(
     body: Record<string, unknown>,
   ): { patch: UserCardProfilePatch; error?: string } {
     const patch: UserCardProfilePatch = {};
     if (typeof body.name === 'string') {
-      const v = body.name.trim();
+      const v = body.name.trim().toUpperCase();
       if (v.length < 2 || v.length > 80) return { patch, error: 'Name must be 2–80 characters.' };
       patch.name = v;
     }
-    if (typeof body.branch === 'string') {
-      const v = body.branch.trim();
-      if (v.length > 60) return { patch, error: 'Branch must be under 60 characters.' };
+    const rawBranch = typeof body.branchYear === 'string' ? body.branchYear : body.branch;
+    if (typeof rawBranch === 'string') {
+      const v = rawBranch.trim().toUpperCase();
+      if (v.length > 60) return { patch, error: 'Branch & Year must be under 60 characters.' };
       if (v.length > 0) patch.branch = v;
     }
     if (typeof body.graduationYear === 'string') {
@@ -122,9 +126,20 @@ async function startServer() {
     if (typeof body.bio === 'string') {
       patch.bio = body.bio.trim().slice(0, 320);
     }
-    if (body.collegeId === null || typeof body.collegeId === 'string') {
-      const v = typeof body.collegeId === 'string' ? body.collegeId.trim().slice(0, 32) : '';
+    const rawClgId = body.clgId !== undefined ? body.clgId : body.collegeId;
+    if (rawClgId === null || typeof rawClgId === 'string') {
+      const v = typeof rawClgId === 'string' ? rawClgId.trim().toUpperCase().slice(0, 32) : '';
       patch.collegeId = v.length > 0 ? v : null;
+    }
+    if (body.personalMail === null || typeof body.personalMail === 'string') {
+      const raw = typeof body.personalMail === 'string' ? body.personalMail.trim().toLowerCase() : '';
+      if (!raw) {
+        patch.personalMail = null;
+      } else if (!EMAIL_REGEX.test(raw)) {
+        return { patch, error: 'Please enter a valid Personal Email address.' };
+      } else {
+        patch.personalMail = raw;
+      }
     }
     if (body.avatarUrl === null || typeof body.avatarUrl === 'string') {
       const raw = typeof body.avatarUrl === 'string' ? body.avatarUrl.trim() : '';
@@ -136,7 +151,21 @@ async function startServer() {
         patch.avatarUrl = safe;
       }
     }
-    const urlFields = ['portfolioUrl', 'instagramUrl', 'linkedinUrl', 'githubUrl'] as const;
+    const rawOtherLink = body.otherLinkUrl !== undefined ? body.otherLinkUrl : body.portfolioUrl;
+    if (rawOtherLink === null || typeof rawOtherLink === 'string') {
+      const raw = typeof rawOtherLink === 'string' ? rawOtherLink.trim() : '';
+      if (!raw) {
+        patch.portfolioUrl = null;
+      } else {
+        const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+        const safe = sanitizeSafeUrl(normalized, false);
+        if (!safe) {
+          return { patch, error: 'Please enter a valid https:// URL for Other / Portfolio Link.' };
+        }
+        patch.portfolioUrl = safe;
+      }
+    }
+    const urlFields = ['instagramUrl', 'linkedinUrl', 'githubUrl'] as const;
     for (const field of urlFields) {
       if (body[field] === null || typeof body[field] === 'string') {
         const raw = typeof body[field] === 'string' ? (body[field] as string).trim() : '';
@@ -146,7 +175,10 @@ async function startServer() {
           const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
           const safe = sanitizeSafeUrl(normalized, false);
           if (!safe) {
-            return { patch, error: `Please enter a valid https:// URL for ${field.replace('Url', '')}.` };
+            return {
+              patch,
+              error: `Please enter a valid https:// URL for ${field.replace('Url', '')}.`,
+            };
           }
           patch[field] = safe;
         }
@@ -158,33 +190,19 @@ async function startServer() {
   // Authenticated profile sync
   app.get('/api/me', requireAuth, (req: AuthRequest, res) => {
     const u = req.dbUser!;
+    const isAdminSelf =
+      isPrimarySocialMediaManagerEmail(u.email) ||
+      normalizeUserRole(u.role, u.memberTier) === 'admin';
     res.json({
-      user: {
-        id: u.id,
-        uid: u.uid,
-        name: u.name,
-        email: u.email,
-        avatarUrl: u.avatarUrl,
-        branch: u.branch,
-        graduationYear: u.graduationYear,
-        clubTitle: u.clubTitle,
-        bio: u.bio,
-        collegeId: u.collegeId,
-        portfolioUrl: u.portfolioUrl,
-        instagramUrl: u.instagramUrl,
-        linkedinUrl: u.linkedinUrl,
-        githubUrl: u.githubUrl,
-        role: isPrimarySocialMediaManagerEmail(u.email)
-          ? ('admin' as UserRole)
-          : normalizeUserRole(u.role, u.memberTier),
-        isClubMember: true,
-        isPrimaryManager: isPrimarySocialMediaManagerEmail(u.email),
-        createdAt: u.createdAt.toISOString(),
-      },
+      user: serializeUserRecord(u, {
+        includePrivate: isAdminSelf,
+        includePersonalMail: true,
+        exposeUid: 'raw',
+      }),
     });
   });
 
-  // Update own ID card details (College ID, social accounts, bio, photo)
+  // Update own Crew Pass details (Personal Mail, social accounts, bio, photo)
   app.patch('/api/me', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body as Record<string, unknown>;
@@ -204,7 +222,8 @@ async function startServer() {
       }
       res.json({ user: updated });
     } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update profile.' });
+      const msg = error instanceof Error ? error.message : 'Failed to update profile.';
+      res.status(msg.includes('already assigned') ? 409 : 500).json({ error: msg });
     }
   });
 
@@ -558,39 +577,61 @@ async function startServer() {
 
   app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
     try {
-      const members = await listCreators();
+      const members = await listCreators(true);
       res.json({ users: members });
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load members.' });
     }
   });
 
-  app.post('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
+  app.post('/api/admin/users', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
       const body = req.body as Record<string, unknown>;
-      const name = typeof body.name === 'string' ? body.name.trim() : '';
-      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const name = typeof body.name === 'string' ? body.name.trim().toUpperCase() : '';
+      const rawClgIdInput =
+        typeof body.clgId === 'string'
+          ? body.clgId
+          : typeof body.collegeId === 'string'
+            ? body.collegeId
+            : '';
+      const clgId = rawClgIdInput.trim().toUpperCase().slice(0, 32) || null;
+      const rawEmailInput =
+        typeof body.clgMail === 'string'
+          ? body.clgMail
+          : typeof body.email === 'string'
+            ? body.email
+            : '';
+      const email =
+        rawEmailInput.trim().toLowerCase() ||
+        (clgId ? `${clgId.toLowerCase()}@rguktsklm.ac.in` : '');
       const rawRole = typeof body.role === 'string' ? body.role.trim().toLowerCase() : 'member';
+      const rawMobile =
+        typeof body.mobileNo === 'string'
+          ? body.mobileNo.trim().replace(/[^\d+\-\s]/g, '').slice(0, 20)
+          : '';
 
       if (name.length < 2 || name.length > 80) {
         res.status(400).json({ error: 'Name must be between 2 and 80 characters.' });
         return;
       }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        res.status(400).json({ error: 'Please enter a valid email address.' });
+      if (!EMAIL_REGEX.test(email)) {
+        res.status(400).json({ error: 'Please enter a valid College Email address or College ID.' });
         return;
       }
-      if (rawRole !== 'member' && rawRole !== 'coordinator') {
-        res.status(400).json({ error: 'Role must be either Member or Coordinator.' });
+      if (!isValidRole(rawRole)) {
+        res.status(400).json({ error: 'Access level must be Admin, Coordinator, or Member.' });
         return;
       }
 
-      const clubTitle =
-        typeof body.clubTitle === 'string' && body.clubTitle.trim().length > 0
-          ? body.clubTitle.trim().slice(0, 60)
-          : rawRole === 'coordinator'
-            ? 'Club Coordinator'
-            : 'Club Member';
+      const rawClubTitle = typeof body.clubTitle === 'string' ? body.clubTitle.trim() : '';
+      const clubTitle = resolveClubCraftRole(
+        rawClubTitle.length > 0
+          ? rawClubTitle.slice(0, 60)
+          : rawRole === 'admin'
+            ? 'ADMIN'
+            : 'CONTENT CREATOR',
+        rawRole,
+      );
 
       const { patch, error: parseErr } = parseProfileCardPatch(body);
       if (parseErr) {
@@ -598,26 +639,37 @@ async function startServer() {
         return;
       }
 
-      const created = await createMemberByAdmin({
-        name,
-        email,
-        role: rawRole,
-        clubTitle,
-        collegeId: patch.collegeId ?? null,
-        branch: patch.branch ?? 'Media & Design',
-        graduationYear: patch.graduationYear ?? '2027',
-        bio: patch.bio ?? '',
-        avatarUrl: patch.avatarUrl ?? null,
-        portfolioUrl: patch.portfolioUrl ?? null,
-        instagramUrl: patch.instagramUrl ?? null,
-        linkedinUrl: patch.linkedinUrl ?? null,
-        githubUrl: patch.githubUrl ?? null,
-      });
+      const created = await createMemberByAdmin(
+        {
+          name,
+          email,
+          personalMail: patch.personalMail ?? null,
+          mobileNo: rawMobile || null,
+          role: rawRole,
+          clubTitle,
+          collegeId: clgId,
+          branch: patch.branch ?? 'MEDIA & DESIGN',
+          graduationYear: patch.graduationYear ?? '2027',
+          bio: patch.bio ?? '',
+          avatarUrl: patch.avatarUrl ?? null,
+          portfolioUrl: patch.portfolioUrl ?? null,
+          instagramUrl: patch.instagramUrl ?? null,
+          linkedinUrl: patch.linkedinUrl ?? null,
+          githubUrl: patch.githubUrl ?? null,
+        },
+        req.dbUser?.id,
+      );
 
       res.status(201).json({ user: created });
     } catch (error) {
+      if (error instanceof ProtectedAccountError) {
+        res.status(403).json({ error: error.message });
+        return;
+      }
       const msg = error instanceof Error ? error.message : 'Failed to add member.';
-      res.status(msg.includes('already exists') ? 409 : 500).json({ error: msg });
+      res
+        .status(msg.includes('already exists') || msg.includes('already assigned') ? 409 : 500)
+        .json({ error: msg });
     }
   });
 
@@ -635,19 +687,39 @@ async function startServer() {
         return;
       }
       const patch: UserCardProfilePatch & {
+        email?: string;
+        mobileNo?: string | null;
         role?: UserRole;
         clubTitle?: string;
       } = { ...cardPatch };
 
+      const rawClgMail = body.clgMail !== undefined ? body.clgMail : body.email;
+      if (typeof rawClgMail === 'string') {
+        const cleaned = rawClgMail.trim().toLowerCase();
+        if (!EMAIL_REGEX.test(cleaned)) {
+          res.status(400).json({ error: 'Please enter a valid College Email address.' });
+          return;
+        }
+        patch.email = cleaned;
+      }
+
+      if (body.mobileNo === null || typeof body.mobileNo === 'string') {
+        const cleaned =
+          typeof body.mobileNo === 'string'
+            ? body.mobileNo.trim().replace(/[^\d+\-\s]/g, '').slice(0, 20)
+            : '';
+        patch.mobileNo = cleaned || null;
+      }
+
       if (body.role !== undefined) {
         if (!isValidRole(body.role)) {
-          res.status(400).json({ error: 'Invalid role. Allowed roles are admin, coordinator, or member.' });
+          res.status(400).json({ error: 'Invalid access level. Allowed values are admin, coordinator, or member.' });
           return;
         }
         patch.role = body.role;
       }
       if (typeof body.clubTitle === 'string' && body.clubTitle.trim()) {
-        patch.clubTitle = body.clubTitle.trim().slice(0, 60);
+        patch.clubTitle = resolveClubCraftRole(body.clubTitle.trim().slice(0, 60), patch.role);
       }
 
       const updated = await updateUserPermissionsByAdmin(id, patch, req.dbUser?.id);
@@ -661,7 +733,8 @@ async function startServer() {
         res.status(403).json({ error: error.message });
         return;
       }
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update user.' });
+      const msg = error instanceof Error ? error.message : 'Failed to update user.';
+      res.status(msg.includes('already assigned') ? 409 : 500).json({ error: msg });
     }
   });
 
