@@ -115,12 +115,12 @@ export function CreatorPortfolioPage() {
                     {' · '}
                     <span className="text-[#DFB4BA]">
                       {creator.isPrimaryManager
-                        ? 'Primary Social Media Manager'
+                        ? 'Primary Admin'
                         : creator.role === 'admin'
-                          ? 'Club Admin'
-                          : creator.isClubMember
-                            ? 'Verified Media Club Member'
-                            : 'Campus Contributor'}
+                          ? 'Admin'
+                          : creator.role === 'coordinator'
+                            ? 'Coordinator'
+                            : 'Member'}
                     </span>
                   </p>
                   <h1 className="font-display text-3xl sm:text-5xl font-bold text-white tracking-tight">

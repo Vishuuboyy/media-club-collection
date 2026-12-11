@@ -40,41 +40,41 @@ export const CONTRIBUTION_ROLES = [
   'Camera Operator',
 ] as const;
 
-export type MemberTier =
-  | 'admin_panel'
-  | 'club_member'
-  | 'general_viewer'
-  | 'website_manager';
+export type UserRole = 'admin' | 'coordinator' | 'member';
 
-export const MEMBER_TIERS: Array<{
-  id: MemberTier;
+export const VALID_ROLES: UserRole[] = ['admin', 'coordinator', 'member'];
+
+export const ASSIGNABLE_MEMBER_ROLES: Array<{
+  id: 'member' | 'coordinator';
   label: string;
-  shortLabel: string;
+}> = [
+  { id: 'member', label: 'Member' },
+  { id: 'coordinator', label: 'Coordinator' },
+];
+
+export const USER_ROLES: Array<{
+  id: UserRole;
+  label: string;
+  pluralLabel: string;
   description: string;
 }> = [
   {
-    id: 'admin_panel',
-    label: 'Admin Panel & Coordinators',
-    shortLabel: 'Admin & Coordinators',
-    description: 'Admin & Social Media Manager alongside Male and Female Club Coordinators.',
+    id: 'admin',
+    label: 'Admin',
+    pluralLabel: 'Admins',
+    description: 'Full control over archive moderation, events, member roster, and Club Vault.',
   },
   {
-    id: 'club_member',
-    label: 'Club Members',
-    shortLabel: 'Club Members',
-    description: 'Verified creative crew across cinematography, photography, motion, and design roles.',
+    id: 'coordinator',
+    label: 'Coordinator',
+    pluralLabel: 'Coordinators',
+    description: 'Club coordinators guiding production crews, event coverage, and creative submissions.',
   },
   {
-    id: 'general_viewer',
-    label: 'General Viewers',
-    shortLabel: 'General Viewers',
-    description: 'Campus audience and guest contributors exploring and submitting to the archive.',
-  },
-  {
-    id: 'website_manager',
-    label: 'Website Manager',
-    shortLabel: 'Website Manager',
-    description: 'Bonus role managing the MEDIA CLUB Collection showcase, archive infrastructure, and deployments.',
+    id: 'member',
+    label: 'Member',
+    pluralLabel: 'Members',
+    description: 'Verified Media Club creative crew across cinematography, photography, motion, and design.',
   },
 ];
 
@@ -93,8 +93,7 @@ export interface UserProfile {
   instagramUrl: string | null;
   linkedinUrl: string | null;
   githubUrl: string | null;
-  memberTier: MemberTier;
-  role: 'student' | 'admin';
+  role: UserRole;
   isClubMember: boolean;
   isPrimaryManager?: boolean;
   createdAt: string;

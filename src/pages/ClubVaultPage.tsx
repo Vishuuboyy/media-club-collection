@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Lock,
   LogIn,
+  LogOut,
   Palette,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -142,7 +143,15 @@ async function downloadBrandedLogoPng(edition: (typeof OFFICIAL_LOGO_EDITIONS)[n
 }
 
 export function ClubVaultPage() {
-  const { profile, loading: authLoading, signingIn, isClubMember, signIn } = useAuth();
+  const {
+    firebaseUser,
+    accessDeniedError,
+    loading: authLoading,
+    signingIn,
+    isClubMember,
+    signIn,
+    signOut,
+  } = useAuth();
   const { showToast } = useToast();
 
   const [assets, setAssets] = useState<VaultAssetItem[]>([]);
@@ -215,12 +224,13 @@ export function ClubVaultPage() {
               Access Restricted to Media Club Members
             </h1>
             <p className="text-sm text-[#DFB4BA] max-w-md mx-auto leading-relaxed">
-              {profile
-                ? `You are signed in as ${profile.name} (Student Contributor). Ask a MEDIA CLUB Collection admin to verify your Club Member status to unlock brand kits, motion templates, and master Drive folders.`
-                : 'Sign in with your college Google account to verify your MEDIA CLUB Collection membership and access internal brand kits, motion stingers, and raw event folders.'}
+              {firebaseUser
+                ? accessDeniedError ||
+                  `Your Google account (${firebaseUser.email || 'signed in'}) is not on the approved Media Club roster yet. Ask an Admin to add your email as a Member or Coordinator.`
+                : 'Sign in with your approved Media Club Google account (Member, Coordinator, or Admin) to access internal brand kits, motion stingers, and raw event folders.'}
             </p>
           </div>
-          {!profile && (
+          {!firebaseUser ? (
             <button
               type="button"
               onClick={() => signIn().catch(() => showToast('Sign-in cancelled.', 'error'))}
@@ -229,6 +239,15 @@ export function ClubVaultPage() {
             >
               <LogIn className="w-4 h-4" />
               <span>{signingIn ? 'Signing in...' : 'Sign In to Verify Membership'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="glass-cta-frost inline-flex items-center gap-2 px-6 py-3 rounded-full text-white text-sm font-semibold cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out & Switch Account</span>
             </button>
           )}
         </div>

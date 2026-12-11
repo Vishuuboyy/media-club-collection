@@ -29,14 +29,15 @@ import {
 } from '../lib/api.ts';
 import {
   ACADEMIC_YEARS,
+  ASSIGNABLE_MEMBER_ROLES,
   COMMON_TOOLS,
   CONTRIBUTION_ROLES,
-  MEMBER_TIERS,
   PROJECT_CATEGORIES,
+  USER_ROLES,
   type EventSummary,
-  type MemberTier,
   type ProjectItem,
   type UserProfile,
+  type UserRole,
 } from '../types.ts';
 import { MediaImage } from '../components/MediaImage.tsx';
 import { CreatorAvatar } from '../components/CreatorAvatar.tsx';
@@ -45,8 +46,48 @@ import { EditIdCardModal } from '../components/EditIdCardModal.tsx';
 
 type AdminTab = 'pending' | 'works' | 'members' | 'events';
 
+function formatJoinDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function getRoleBadgeStyle(role: UserRole): { label: string; className: string } {
+  if (role === 'admin') {
+    return {
+      label: 'Admin',
+      className:
+        'bg-[#E51923]/30 border border-[#FF5E67]/65 text-white shadow-[0_4px_12px_-3px_rgba(229,25,35,0.45)]',
+    };
+  }
+  if (role === 'coordinator') {
+    return {
+      label: 'Coordinator',
+      className: 'bg-[#FFF6F7]/16 border border-[#FFF6F7]/35 text-[#FFF6F7]',
+    };
+  }
+  return {
+    label: 'Member',
+    className: 'bg-[#220307]/85 border border-[#FFF6F7]/20 text-[#F0C8CE]',
+  };
+}
+
 export function AdminDashboardPage() {
-  const { profile, loading: authLoading, signingIn, isAdmin, signIn, refreshProfile } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    accessDeniedError,
+    loading: authLoading,
+    signingIn,
+    isAdmin,
+    signIn,
+    signOut,
+    refreshProfile,
+  } = useAuth();
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<AdminTab>('pending');
@@ -77,12 +118,12 @@ export function AdminDashboardPage() {
   const [uploadingCover, setUploadingCover] = useState(false);
   const [creatingEvent, setCreatingEvent] = useState(false);
 
-  const [memberTierFilter, setMemberTierFilter] = useState<'all' | MemberTier>('all');
-  const [showAddMember, setShowAddMember] = useState(false);
+  const [memberRoleFilter, setMemberRoleFilter] = useState<'all' | UserRole>('all');
+  const [showOptionalCardFields, setShowOptionalCardFields] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberEmail, setNewMemberEmail] = useState('');
-  const [newMemberTier, setNewMemberTier] = useState<MemberTier>('club_member');
-  const [newMemberRole, setNewMemberRole] = useState('Photographer');
+  const [newMemberRole, setNewMemberRole] = useState<'member' | 'coordinator'>('member');
+  const [newMemberTitle, setNewMemberTitle] = useState('');
   const [newMemberCollegeId, setNewMemberCollegeId] = useState('');
   const [newMemberBranch, setNewMemberBranch] = useState('Media & Design');
   const [newMemberYear, setNewMemberYear] = useState('2027');
@@ -92,7 +133,8 @@ export function AdminDashboardPage() {
   const [newMemberPort, setNewMemberPort] = useState('');
   const [uploadingMemberPhoto, setUploadingMemberPhoto] = useState(false);
   const [creatingMember, setCreatingMember] = useState(false);
-  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<number | null>(null);
+  const [memberPendingRemoval, setMemberPendingRemoval] = useState<UserProfile | null>(null);
+  const [removingUserId, setRemovingUserId] = useState<number | null>(null);
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
@@ -196,31 +238,17 @@ export function AdminDashboardPage() {
     }
   };
 
-  const handleToggleUserFlag = async (target: UserProfile, field: 'isClubMember' | 'role') => {
+  const handleChangeMemberRole = async (target: UserProfile, nextRole: UserRole) => {
     try {
-      const patch =
-        field === 'isClubMember'
-          ? { isClubMember: !target.isClubMember }
-          : { role: (target.role === 'admin' ? 'student' : 'admin') as 'student' | 'admin' };
-      const updated = await patchAdminUser(target.id, patch);
+      const updated = await patchAdminUser(target.id, { role: nextRole });
       setUsers((prev) => prev.map((u) => (u.id === target.id ? { ...u, ...updated } : u)));
       if (profile && target.id === profile.id) {
         await refreshProfile();
       }
-      showToast(`Updated permissions for ${target.name}.`);
+      const label = USER_ROLES.find((r) => r.id === nextRole)?.label ?? nextRole;
+      showToast(`Updated ${target.name} to ${label}.`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not update member.', 'error');
-    }
-  };
-
-  const handleChangeMemberTier = async (target: UserProfile, nextTier: MemberTier) => {
-    try {
-      const updated = await patchAdminUser(target.id, { memberTier: nextTier });
-      setUsers((prev) => prev.map((u) => (u.id === target.id ? { ...u, ...updated } : u)));
-      const label = MEMBER_TIERS.find((t) => t.id === nextTier)?.shortLabel ?? nextTier;
-      showToast(`Moved ${target.name} to ${label}.`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not change category.', 'error');
+      showToast(err instanceof Error ? err.message : 'Could not change role.', 'error');
     }
   };
 
@@ -246,8 +274,10 @@ export function AdminDashboardPage() {
       const created = await createAdminUser({
         name: newMemberName.trim(),
         email: newMemberEmail.trim(),
-        memberTier: newMemberTier,
-        clubTitle: newMemberRole.trim() || 'Club Member',
+        role: newMemberRole,
+        clubTitle:
+          newMemberTitle.trim() ||
+          (newMemberRole === 'coordinator' ? 'Club Coordinator' : 'Club Member'),
         collegeId: newMemberCollegeId.trim() || null,
         branch: newMemberBranch.trim() || 'Media & Design',
         graduationYear: newMemberYear.trim() || '2027',
@@ -259,13 +289,15 @@ export function AdminDashboardPage() {
       setUsers((prev) => [created, ...prev]);
       setNewMemberName('');
       setNewMemberEmail('');
+      setNewMemberRole('member');
+      setNewMemberTitle('');
       setNewMemberCollegeId('');
       setNewMemberAvatar('');
       setNewMemberIg('');
       setNewMemberLi('');
       setNewMemberPort('');
-      setShowAddMember(false);
-      showToast(`Added ${created.name} to the club roster.`);
+      setShowOptionalCardFields(false);
+      showToast(`Added ${created.name} as ${created.role === 'coordinator' ? 'Coordinator' : 'Member'}.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not add member.', 'error');
     } finally {
@@ -273,14 +305,19 @@ export function AdminDashboardPage() {
     }
   };
 
-  const handleDeleteUser = async (userId: number) => {
+  const handleConfirmRemoveMember = async () => {
+    if (!memberPendingRemoval) return;
+    const target = memberPendingRemoval;
+    setRemovingUserId(target.id);
     try {
-      await deleteAdminUser(userId);
-      setUsers((prev) => prev.filter((u) => u.id !== userId));
-      setConfirmDeleteUserId(null);
-      showToast('Member removed from roster.');
+      await deleteAdminUser(target.id);
+      setUsers((prev) => prev.filter((u) => u.id !== target.id));
+      setMemberPendingRemoval(null);
+      showToast(`Removed ${target.name} from the club roster.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not remove member.', 'error');
+    } finally {
+      setRemovingUserId(null);
     }
   };
 
@@ -341,10 +378,13 @@ export function AdminDashboardPage() {
           </h1>
           <p className="text-sm text-[#DFB4BA] max-w-md mx-auto leading-relaxed">
             {profile
-              ? 'This moderation workspace is restricted to MEDIA CLUB Collection Admins and Social Media Managers.'
-              : 'Sign in with Google using the authorized Social Media Manager account to access the Admin Moderation Dashboard.'}
+              ? 'This workspace is restricted strictly to users with the Admin role.'
+              : firebaseUser
+                ? accessDeniedError ||
+                  'Your signed-in account does not have Admin access to the dashboard.'
+                : 'Sign in with Google using an authorized Admin account to access the Admin Dashboard.'}
           </p>
-          {!profile && (
+          {!firebaseUser ? (
             <button
               type="button"
               onClick={() => signIn().catch(() => showToast('Sign-in cancelled.', 'error'))}
@@ -354,7 +394,15 @@ export function AdminDashboardPage() {
               <LogIn className="w-4 h-4" />
               <span>{signingIn ? 'Signing in...' : 'Sign In with Google'}</span>
             </button>
-          )}
+          ) : !profile ? (
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="glass-cta-frost inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer"
+            >
+              <span>Sign Out ({firebaseUser.email})</span>
+            </button>
+          ) : null}
         </div>
       </div>
     );
@@ -379,7 +427,7 @@ export function AdminDashboardPage() {
             [
               { id: 'pending', label: `Pending Queue (${pendingProjects.length})` },
               { id: 'works', label: `All Works (${allProjects.length})` },
-              { id: 'members', label: `Members (${users.length})` },
+              { id: 'members', label: `Manage Members (${users.length})` },
               { id: 'events', label: `Events (${events.length})` },
             ] as const
           ).map((item) => (
@@ -774,346 +822,320 @@ export function AdminDashboardPage() {
         </section>
       ) : tab === 'members' ? (
         <section className="space-y-6">
-          {/* Segregated Tier Summary + Add Member Trigger */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          {/* Add Member / Pre-approve Access Form */}
+          <form
+            onSubmit={handleCreateMember}
+            className="studio-surface glass-card-3d rounded-3xl p-6 space-y-5 border border-[#FF5E67]/35"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-[#FF6B73]">
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Add Member / Pre-approve Access</span>
+                </p>
+                <h2 className="font-display text-2xl font-bold text-white mt-0.5">
+                  Register a Media Club Member
+                </h2>
+              </div>
+              <p className="text-xs text-[#DFB4BA] max-w-sm sm:text-right">
+                When they sign in with this email via Firebase Auth, their account automatically
+                links with the assigned role.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+              <div className="lg:col-span-4 space-y-1">
+                <label htmlFor="add-member-name" className="text-xs text-[#F0C8CE] block">
+                  Full Name *
+                </label>
+                <input
+                  id="add-member-name"
+                  type="text"
+                  required
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="e.g., Ananya Rao"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60 focus:border-[#FF5E67] focus:outline-none"
+                />
+              </div>
+
+              <div className="lg:col-span-4 space-y-1">
+                <label htmlFor="add-member-email" className="text-xs text-[#F0C8CE] block">
+                  Email Address *
+                </label>
+                <input
+                  id="add-member-email"
+                  type="email"
+                  required
+                  value={newMemberEmail}
+                  onChange={(e) => setNewMemberEmail(e.target.value)}
+                  placeholder="member@rguktsklm.ac.in"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60 focus:border-[#FF5E67] focus:outline-none"
+                />
+              </div>
+
+              <div className="lg:col-span-2 space-y-1">
+                <label htmlFor="add-member-role" className="text-xs text-[#F0C8CE] block">
+                  Assigned Role *
+                </label>
+                <select
+                  id="add-member-role"
+                  value={newMemberRole}
+                  onChange={(e) =>
+                    setNewMemberRole(e.target.value as 'member' | 'coordinator')
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#220307] border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] focus:border-[#FF5E67] focus:outline-none cursor-pointer"
+                >
+                  {ASSIGNABLE_MEMBER_ROLES.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <button
+                  type="submit"
+                  disabled={creatingMember || uploadingMemberPhoto}
+                  className="glass-cta-crimson w-full py-2.5 px-4 rounded-xl disabled:opacity-50 text-white text-sm font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  {creatingMember ? 'Adding...' : 'Add Member'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => setShowOptionalCardFields((prev) => !prev)}
+                className="text-xs text-[#DFB4BA] hover:text-white underline underline-offset-4 cursor-pointer"
+              >
+                {showOptionalCardFields
+                  ? 'Hide optional ID card details'
+                  : '+ Add optional ID card details (College ID, Title, Branch, Photo)'}
+              </button>
+            </div>
+
+            {showOptionalCardFields && (
+              <div className="space-y-3.5 pt-3 border-t border-[#FFF6F7]/12">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <input
+                    type="text"
+                    value={newMemberTitle}
+                    onChange={(e) => setNewMemberTitle(e.target.value)}
+                    placeholder="Display Title (e.g., Photographer)"
+                    className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
+                  />
+                  <input
+                    type="text"
+                    value={newMemberCollegeId}
+                    onChange={(e) => setNewMemberCollegeId(e.target.value)}
+                    placeholder="College ID (e.g., S230743)"
+                    className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm font-mono text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
+                  />
+                  <input
+                    type="text"
+                    value={newMemberBranch}
+                    onChange={(e) => setNewMemberBranch(e.target.value)}
+                    placeholder="Branch / Department"
+                    className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newMemberYear}
+                      onChange={(e) => setNewMemberYear(e.target.value)}
+                      placeholder="Grad Year"
+                      className="w-24 px-3 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm font-mono text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
+                    />
+                    <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl glass-cta-frost text-xs font-medium text-[#FFF6F7] cursor-pointer whitespace-nowrap">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {uploadingMemberPhoto
+                          ? '...'
+                          : newMemberAvatar
+                            ? 'Photo Ready'
+                            : 'Portrait'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleMemberPhotoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <input
+                    type="text"
+                    value={newMemberIg}
+                    onChange={(e) => setNewMemberIg(e.target.value)}
+                    placeholder="Instagram URL (optional)"
+                    className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-xs text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
+                  />
+                  <input
+                    type="text"
+                    value={newMemberLi}
+                    onChange={(e) => setNewMemberLi(e.target.value)}
+                    placeholder="LinkedIn URL (optional)"
+                    className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-xs text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
+                  />
+                  <input
+                    type="text"
+                    value={newMemberPort}
+                    onChange={(e) => setNewMemberPort(e.target.value)}
+                    placeholder="Portfolio URL (optional)"
+                    className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-xs text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
+                  />
+                </div>
+              </div>
+            )}
+          </form>
+
+          {/* Role Filter Pills */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl studio-surface">
               <button
                 type="button"
-                onClick={() => setMemberTierFilter('all')}
+                onClick={() => setMemberRoleFilter('all')}
                 className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-all ${
-                  memberTierFilter === 'all'
+                  memberRoleFilter === 'all'
                     ? 'glass-cta-crimson text-white'
                     : 'text-[#DFB4BA] hover:text-white'
                 }`}
               >
                 All ({users.length})
               </button>
-              {MEMBER_TIERS.map((tier) => {
-                const count = users.filter((u) => u.memberTier === tier.id).length;
+              {USER_ROLES.map((r) => {
+                const count = users.filter((u) => u.role === r.id).length;
                 return (
                   <button
-                    key={tier.id}
+                    key={r.id}
                     type="button"
-                    onClick={() => setMemberTierFilter(tier.id)}
+                    onClick={() => setMemberRoleFilter(r.id)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap transition-all ${
-                      memberTierFilter === tier.id
+                      memberRoleFilter === r.id
                         ? 'glass-cta-crimson text-white'
                         : 'text-[#DFB4BA] hover:text-white'
                     }`}
                   >
-                    {tier.shortLabel} ({count})
+                    {r.pluralLabel} ({count})
                   </button>
                 );
               })}
             </div>
-
-            <button
-              type="button"
-              onClick={() => setShowAddMember((prev) => !prev)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-[#FFF0F2] text-[#280308] text-xs font-semibold shadow-lg transition-colors whitespace-nowrap self-start lg:self-auto cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>{showAddMember ? 'Close Form' : 'Add Club Member'}</span>
-            </button>
+            <p className="text-xs font-mono text-[#DFB4BA]">
+              Active Roles: Admin · Coordinator · Member
+            </p>
           </div>
 
-          {showAddMember && (
-            <form
-              onSubmit={handleCreateMember}
-              className="studio-surface glass-card-3d rounded-3xl p-6 space-y-4 border border-[#FF5E67]/40"
-            >
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-mono uppercase tracking-wider text-[#FF6B73]">
-                    Pre-Add Team Member
-                  </p>
-                  <h2 className="font-display text-2xl font-bold text-white">
-                    Add Member to Segregated Roster
-                  </h2>
-                </div>
-                <p className="text-xs text-[#DFB4BA] max-w-xs text-right hidden sm:block">
-                  When they sign in with this Gmail later, their role, College ID, and access link automatically.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <input
-                  type="text"
-                  required
-                  value={newMemberName}
-                  onChange={(e) => setNewMemberName(e.target.value)}
-                  placeholder="Full Name *"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-                <input
-                  type="email"
-                  required
-                  value={newMemberEmail}
-                  onChange={(e) => setNewMemberEmail(e.target.value)}
-                  placeholder="Email Address *"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-                <select
-                  value={newMemberTier}
-                  onChange={(e) => {
-                    const next = e.target.value as MemberTier;
-                    setNewMemberTier(next);
-                    if (next === 'admin_panel') setNewMemberRole('Male Coordinator');
-                    else if (next === 'website_manager') setNewMemberRole('Website Manager');
-                    else if (next === 'club_member') setNewMemberRole('Photographer');
-                    else setNewMemberRole('General Viewer');
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-[#220307] border border-[#FFF6F7]/15 text-sm text-[#FFF6F7]"
-                >
-                  {MEMBER_TIERS.map((tier) => (
-                    <option key={tier.id} value={tier.id}>
-                      {tier.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  required
-                  value={newMemberRole}
-                  onChange={(e) => setNewMemberRole(e.target.value)}
-                  placeholder="Role (e.g., Female Coordinator)"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-              </div>
-
-              {/* Quick Role Presets */}
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="text-[#DFB4BA] mr-1">Quick Roles:</span>
-                {[
-                  { label: 'Male Coordinator', tier: 'admin_panel' as MemberTier },
-                  { label: 'Female Coordinator', tier: 'admin_panel' as MemberTier },
-                  { label: 'Website Manager', tier: 'website_manager' as MemberTier },
-                  { label: 'Video Editor', tier: 'club_member' as MemberTier },
-                  { label: 'Photographer', tier: 'club_member' as MemberTier },
-                  { label: 'Graphic Designer', tier: 'club_member' as MemberTier },
-                  { label: 'General Viewer', tier: 'general_viewer' as MemberTier },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setNewMemberTier(preset.tier);
-                      setNewMemberRole(preset.label);
-                    }}
-                    className="px-2.5 py-1 rounded-full bg-[#FFF6F7]/[0.07] hover:bg-[#E51923] border border-[#FFF6F7]/15 text-[#FFF6F7]/90 hover:text-white transition-colors cursor-pointer"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <input
-                  type="text"
-                  value={newMemberCollegeId}
-                  onChange={(e) => setNewMemberCollegeId(e.target.value)}
-                  placeholder="College ID (e.g., S230743)"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm font-mono text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-                <input
-                  type="text"
-                  value={newMemberBranch}
-                  onChange={(e) => setNewMemberBranch(e.target.value)}
-                  placeholder="Branch / Department"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-                <input
-                  type="text"
-                  value={newMemberYear}
-                  onChange={(e) => setNewMemberYear(e.target.value)}
-                  placeholder="Grad Year (2027)"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm font-mono text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newMemberAvatar}
-                    onChange={(e) => setNewMemberAvatar(e.target.value)}
-                    placeholder="Photo URL or Upload"
-                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-xs text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                  />
-                  <label className="inline-flex items-center gap-1 px-3 py-2 rounded-xl glass-cta-frost text-xs font-medium text-[#FFF6F7] cursor-pointer whitespace-nowrap">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{uploadingMemberPhoto ? '...' : 'Photo'}</span>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={handleMemberPhotoUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <input
-                  type="text"
-                  value={newMemberIg}
-                  onChange={(e) => setNewMemberIg(e.target.value)}
-                  placeholder="Instagram URL (optional)"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-xs text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-                <input
-                  type="text"
-                  value={newMemberLi}
-                  onChange={(e) => setNewMemberLi(e.target.value)}
-                  placeholder="LinkedIn URL (optional)"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-xs text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-                <input
-                  type="text"
-                  value={newMemberPort}
-                  onChange={(e) => setNewMemberPort(e.target.value)}
-                  placeholder="Portfolio URL (optional)"
-                  className="px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-xs text-[#FFF6F7] placeholder:text-[#DFB4BA]/60"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddMember(false)}
-                  className="px-4 py-2 rounded-full glass-cta-frost text-xs text-[#F0C8CE] hover:text-white cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={creatingMember || uploadingMemberPhoto}
-                  className="glass-cta-crimson px-6 py-2 rounded-full disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                >
-                  {creatingMember ? 'Adding...' : 'Add Member & Generate ID Card'}
-                </button>
-              </div>
-            </form>
-          )}
-
+          {/* Registered & Pre-approved Members Table */}
           <div className="studio-surface glass-card-3d rounded-3xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#FFF6F7]/14 text-xs text-[#DFB4BA]">
-                    <th className="py-3.5 px-5 font-medium">User &amp; Role</th>
-                    <th className="py-3.5 px-4 font-medium">Category / Tier</th>
-                    <th className="py-3.5 px-4 font-medium">College ID</th>
-                    <th className="py-3.5 px-4 font-medium">ID Card</th>
-                    <th className="py-3.5 px-4 font-medium">Vault Access</th>
-                    <th className="py-3.5 px-5 font-medium text-right">Admin &amp; Actions</th>
+                    <th className="py-3.5 px-5 font-medium">Name</th>
+                    <th className="py-3.5 px-4 font-medium">Email</th>
+                    <th className="py-3.5 px-4 font-medium">Role</th>
+                    <th className="py-3.5 px-4 font-medium">Join Date</th>
+                    <th className="py-3.5 px-5 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#FFF6F7]/10 text-sm">
                   {users
-                    .filter((u) => memberTierFilter === 'all' || u.memberTier === memberTierFilter)
-                    .map((u) => (
-                      <tr key={u.id} className="hover:bg-[#FFF6F7]/[0.04] transition-colors">
-                        <td className="py-3.5 px-5">
-                          <div className="flex items-center gap-3">
-                            <CreatorAvatar name={u.name} avatarUrl={u.avatarUrl} size="sm" />
-                            <div className="min-w-0">
-                              <p className="font-medium text-white truncate">
-                                {u.name}
-                                {u.isPrimaryManager ? (
-                                  <span className="ml-2 text-[10px] font-mono uppercase tracking-wider text-[#FF6B73]">
-                                    Primary
+                    .filter((u) => memberRoleFilter === 'all' || u.role === memberRoleFilter)
+                    .map((u) => {
+                      const badge = getRoleBadgeStyle(u.role);
+                      const isSelf = Boolean(profile && profile.id === u.id);
+                      const isProtected = Boolean(u.isPrimaryManager || isSelf);
+                      return (
+                        <tr key={u.id} className="hover:bg-[#FFF6F7]/[0.04] transition-colors">
+                          <td className="py-3.5 px-5">
+                            <div className="flex items-center gap-3">
+                              <CreatorAvatar name={u.name} avatarUrl={u.avatarUrl} size="sm" />
+                              <div className="min-w-0">
+                                <p className="font-medium text-white truncate flex items-center gap-2">
+                                  <span>{u.name}</span>
+                                  {u.isPrimaryManager && (
+                                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#FF6B73]">
+                                      Primary Admin
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-xs text-[#DFB4BA] truncate">
+                                  {u.clubTitle}
+                                  {u.collegeId ? ` · ${u.collegeId}` : ''}
+                                  {' · '}
+                                  <span className={u.uid ? 'text-emerald-300/90' : 'text-[#FFE0E4]/80'}>
+                                    {u.uid ? 'Linked' : 'Pre-approved'}
                                   </span>
-                                ) : null}
-                              </p>
-                              <p className="text-xs text-[#DFB4BA] truncate">
-                                {u.clubTitle} · {u.email}
-                              </p>
+                                </p>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <select
-                            value={u.memberTier}
-                            disabled={Boolean(u.isPrimaryManager)}
-                            onChange={(e) =>
-                              handleChangeMemberTier(u, e.target.value as MemberTier)
-                            }
-                            aria-label={`Category for ${u.name}`}
-                            className="px-2.5 py-1.5 rounded-xl bg-[#220307] border border-[#FFF6F7]/18 text-xs text-[#FFF6F7] disabled:opacity-70 cursor-pointer"
-                          >
-                            {MEMBER_TIERS.map((tier) => (
-                              <option key={tier.id} value={tier.id}>
-                                {tier.shortLabel}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-3.5 px-4 text-xs font-mono text-[#FFF6F7]/90 whitespace-nowrap">
-                          {u.collegeId || '—'}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <button
-                            type="button"
-                            onClick={() => setEditingMember(u)}
-                            className="glass-cta-frost inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[#FFF6F7] whitespace-nowrap cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5 text-[#FF6B73]" />
-                            <span>Edit Card</span>
-                          </button>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <button
-                            type="button"
-                            disabled={Boolean(u.isPrimaryManager)}
-                            onClick={() => handleToggleUserFlag(u, 'isClubMember')}
-                            className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-80 disabled:cursor-not-allowed cursor-pointer ${
-                              u.isClubMember
-                                ? 'bg-white text-[#280308] font-semibold shadow-sm'
-                                : 'bg-[#FFF6F7]/[0.06] border border-[#FFF6F7]/15 text-[#DFB4BA] hover:text-white'
-                            }`}
-                          >
-                            {u.isClubMember ? 'Vault Unlocked' : 'Grant Vault'}
-                          </button>
-                        </td>
-                        <td className="py-3.5 px-5 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={Boolean(u.isPrimaryManager)}
-                              onClick={() => handleToggleUserFlag(u, 'role')}
-                              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all whitespace-nowrap disabled:opacity-80 disabled:cursor-not-allowed cursor-pointer ${
-                                u.role === 'admin'
-                                  ? 'glass-cta-crimson text-white font-semibold'
-                                  : 'bg-[#FFF6F7]/[0.06] border border-[#FFF6F7]/15 text-[#DFB4BA] hover:text-white'
-                              }`}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs font-mono text-[#F0C8CE] whitespace-nowrap">
+                            {u.email}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${badge.className}`}
                             >
-                              {u.isPrimaryManager
-                                ? 'Primary Admin'
-                                : u.role === 'admin'
-                                  ? 'Admin'
-                                  : 'Grant Admin'}
-                            </button>
-                            {!u.isPrimaryManager &&
-                              (confirmDeleteUserId === u.id ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteUser(u.id)}
-                                  className="glass-cta-crimson px-2.5 py-1.5 rounded-full text-white text-xs font-semibold cursor-pointer"
-                                >
-                                  Remove?
-                                </button>
+                              {badge.label}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-xs font-mono text-[#DFB4BA] whitespace-nowrap">
+                            {formatJoinDate(u.createdAt)}
+                          </td>
+                          <td className="py-3.5 px-5 text-right">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              {isProtected ? (
+                                <span className="px-3 py-1.5 rounded-full bg-[#FFF6F7]/[0.06] border border-[#FFF6F7]/14 text-xs text-[#DFB4BA] whitespace-nowrap">
+                                  {u.isPrimaryManager ? 'Protected Admin' : 'You (Admin)'}
+                                </span>
                               ) : (
+                                <select
+                                  value={u.role}
+                                  onChange={(e) =>
+                                    handleChangeMemberRole(u, e.target.value as UserRole)
+                                  }
+                                  aria-label={`Change role for ${u.name}`}
+                                  className="px-2.5 py-1.5 rounded-xl bg-[#220307] border border-[#FFF6F7]/20 text-xs text-[#FFF6F7] cursor-pointer focus:border-[#FF5E67] focus:outline-none"
+                                >
+                                  {u.role === 'admin' && <option value="admin">Admin</option>}
+                                  <option value="coordinator">Coordinator</option>
+                                  <option value="member">Member</option>
+                                </select>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => setEditingMember(u)}
+                                className="glass-cta-frost inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[#FFF6F7] whitespace-nowrap cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5 text-[#FF6B73]" />
+                                <span>Edit Card</span>
+                              </button>
+
+                              {!isProtected && (
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteUserId(u.id)}
-                                  className="p-1.5 rounded-xl border border-[#FFF6F7]/15 text-[#DFB4BA] hover:text-[#FF6B73] hover:border-[#FF5E67]/50 cursor-pointer"
+                                  onClick={() => setMemberPendingRemoval(u)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#FF5E67]/35 bg-[#E51923]/15 hover:bg-[#E51923] text-xs font-medium text-[#FFE0E4] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
                                   aria-label={`Remove ${u.name}`}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove</span>
                                 </button>
-                              ))}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             </div>
@@ -1272,6 +1294,76 @@ export function AdminDashboardPage() {
           }
         }}
       />
+
+      {/* Remove Member Confirmation Dialog */}
+      {memberPendingRemoval && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#120103]/82 backdrop-blur-lg"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Confirm removal of ${memberPendingRemoval.name}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && removingUserId === null) {
+              setMemberPendingRemoval(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md studio-surface glass-card-3d rounded-3xl p-6 space-y-5 border border-[#FF5E67]/45">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs font-mono uppercase tracking-wider text-[#FF6B73]">
+                  Revoke Club Access
+                </p>
+                <h2 className="font-display text-2xl font-bold text-white">
+                  Remove Member?
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={removingUserId !== null}
+                onClick={() => setMemberPendingRemoval(null)}
+                className="p-2 rounded-xl glass-cta-frost text-[#F0C8CE] hover:text-white cursor-pointer"
+                aria-label="Close confirmation dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#220307]/85 border border-[#FFF6F7]/14 p-4 space-y-1">
+              <p className="text-sm font-semibold text-white">{memberPendingRemoval.name}</p>
+              <p className="text-xs font-mono text-[#DFB4BA]">{memberPendingRemoval.email}</p>
+              <p className="text-xs text-[#FF6B73] capitalize pt-1">
+                Current Role: {memberPendingRemoval.role}
+              </p>
+            </div>
+
+            <p className="text-sm text-[#F0C8CE] leading-relaxed">
+              Removing this member deletes them from the club roster and immediately revokes their
+              access to work submissions and member-only features.
+            </p>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={removingUserId !== null}
+                onClick={() => setMemberPendingRemoval(null)}
+                className="px-4 py-2 rounded-full glass-cta-frost text-xs font-medium text-[#F0C8CE] hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={removingUserId !== null}
+                onClick={handleConfirmRemoveMember}
+                className="glass-cta-crimson inline-flex items-center gap-1.5 px-5 py-2 rounded-full disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{removingUserId !== null ? 'Removing...' : 'Confirm Remove'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

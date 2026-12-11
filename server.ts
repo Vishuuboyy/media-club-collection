@@ -23,16 +23,16 @@ import {
   getEventCollectionBySlug,
   getProjectById,
   isPrimarySocialMediaManagerEmail,
+  isValidRole,
   listCreators,
   listEventsWithCounts,
   listProjects,
   listVaultAssets,
-  normalizeMemberTier,
+  normalizeUserRole,
   ProtectedAccountError,
   updateOwnUserProfile,
   updateProjectByAdmin,
   updateUserPermissionsByAdmin,
-  VALID_MEMBER_TIERS,
   type UserCardProfilePatch,
 } from './src/db/queries.ts';
 import {
@@ -41,7 +41,7 @@ import {
   sanitizeSafeUrl,
   slugify,
 } from './src/lib/validation.ts';
-import { PROJECT_CATEGORIES, type MemberTier } from './src/types.ts';
+import { PROJECT_CATEGORIES, type UserRole } from './src/types.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
@@ -78,7 +78,7 @@ const upload = multer({
 });
 
 function canAccessRawDrive(req: AuthRequest): boolean {
-  return Boolean(req.dbUser && (req.dbUser.isClubMember || req.dbUser.role === 'admin'));
+  return Boolean(req.dbUser && isValidRole(req.dbUser.role));
 }
 
 async function startServer() {
@@ -174,9 +174,10 @@ async function startServer() {
         instagramUrl: u.instagramUrl,
         linkedinUrl: u.linkedinUrl,
         githubUrl: u.githubUrl,
-        memberTier: normalizeMemberTier(u.memberTier),
-        role: u.role === 'admin' ? 'admin' : 'student',
-        isClubMember: u.isClubMember,
+        role: isPrimarySocialMediaManagerEmail(u.email)
+          ? ('admin' as UserRole)
+          : normalizeUserRole(u.role, u.memberTier),
+        isClubMember: true,
         isPrimaryManager: isPrimarySocialMediaManagerEmail(u.email),
         createdAt: u.createdAt.toISOString(),
       },
@@ -569,17 +570,7 @@ async function startServer() {
       const body = req.body as Record<string, unknown>;
       const name = typeof body.name === 'string' ? body.name.trim() : '';
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-      const rawTier = typeof body.memberTier === 'string' ? body.memberTier : 'club_member';
-      const clubTitle =
-        typeof body.clubTitle === 'string' && body.clubTitle.trim().length > 0
-          ? body.clubTitle.trim().slice(0, 60)
-          : rawTier === 'admin_panel'
-            ? 'Club Coordinator'
-            : rawTier === 'website_manager'
-              ? 'Website Manager'
-              : rawTier === 'club_member'
-                ? 'Club Member'
-                : 'General Viewer';
+      const rawRole = typeof body.role === 'string' ? body.role.trim().toLowerCase() : 'member';
 
       if (name.length < 2 || name.length > 80) {
         res.status(400).json({ error: 'Name must be between 2 and 80 characters.' });
@@ -589,10 +580,17 @@ async function startServer() {
         res.status(400).json({ error: 'Please enter a valid email address.' });
         return;
       }
-      if (!VALID_MEMBER_TIERS.includes(rawTier as MemberTier)) {
-        res.status(400).json({ error: 'Invalid member category selected.' });
+      if (rawRole !== 'member' && rawRole !== 'coordinator') {
+        res.status(400).json({ error: 'Role must be either Member or Coordinator.' });
         return;
       }
+
+      const clubTitle =
+        typeof body.clubTitle === 'string' && body.clubTitle.trim().length > 0
+          ? body.clubTitle.trim().slice(0, 60)
+          : rawRole === 'coordinator'
+            ? 'Club Coordinator'
+            : 'Club Member';
 
       const { patch, error: parseErr } = parseProfileCardPatch(body);
       if (parseErr) {
@@ -603,7 +601,7 @@ async function startServer() {
       const created = await createMemberByAdmin({
         name,
         email,
-        memberTier: rawTier as MemberTier,
+        role: rawRole,
         clubTitle,
         collegeId: patch.collegeId ?? null,
         branch: patch.branch ?? 'Media & Design',
@@ -623,7 +621,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
+  app.patch('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -637,24 +635,22 @@ async function startServer() {
         return;
       }
       const patch: UserCardProfilePatch & {
-        memberTier?: MemberTier;
-        isClubMember?: boolean;
-        role?: 'student' | 'admin';
+        role?: UserRole;
         clubTitle?: string;
       } = { ...cardPatch };
-      if (
-        typeof body.memberTier === 'string' &&
-        VALID_MEMBER_TIERS.includes(body.memberTier as MemberTier)
-      ) {
-        patch.memberTier = body.memberTier as MemberTier;
+
+      if (body.role !== undefined) {
+        if (!isValidRole(body.role)) {
+          res.status(400).json({ error: 'Invalid role. Allowed roles are admin, coordinator, or member.' });
+          return;
+        }
+        patch.role = body.role;
       }
-      if (typeof body.isClubMember === 'boolean') patch.isClubMember = body.isClubMember;
-      if (body.role === 'student' || body.role === 'admin') patch.role = body.role;
       if (typeof body.clubTitle === 'string' && body.clubTitle.trim()) {
         patch.clubTitle = body.clubTitle.trim().slice(0, 60);
       }
 
-      const updated = await updateUserPermissionsByAdmin(id, patch);
+      const updated = await updateUserPermissionsByAdmin(id, patch, req.dbUser?.id);
       if (!updated) {
         res.status(404).json({ error: 'User not found.' });
         return;
@@ -669,14 +665,14 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
+  app.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({ error: 'Invalid user ID.' });
         return;
       }
-      const deleted = await deleteMemberByAdmin(id);
+      const deleted = await deleteMemberByAdmin(id, req.dbUser?.id);
       if (!deleted) {
         res.status(404).json({ error: 'User not found.' });
         return;

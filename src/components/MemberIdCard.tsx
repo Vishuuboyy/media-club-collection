@@ -113,15 +113,12 @@ export function MemberIdCard({
   const tilt = staggerTilt ? TILT_ANGLES[index % TILT_ANGLES.length] : 0;
   const hangerLength = staggerTilt ? HANGER_LENGTHS[index % HANGER_LENGTHS.length] : 28;
 
-  const statusTag = creator.isPrimaryManager
-    ? 'MEDIA CLUB · ADMIN'
-    : creator.memberTier === 'website_manager'
-      ? 'MEDIA CLUB · WEB'
-      : creator.memberTier === 'admin_panel'
+  const statusTag =
+    creator.role === 'admin'
+      ? 'MEDIA CLUB · ADMIN'
+      : creator.role === 'coordinator'
         ? 'MEDIA CLUB · COORD'
-        : creator.memberTier === 'club_member'
-          ? 'MEDIA CLUB · CREW'
-          : 'MEDIA CLUB · VIEWER';
+        : 'MEDIA CLUB · MEMBER';
 
   const socialLinks = [
     creator.instagramUrl

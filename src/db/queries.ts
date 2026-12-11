@@ -11,32 +11,28 @@ import {
   type UserRecord,
 } from './schema.ts';
 import { ensureSeeded } from './seed.ts';
-import type { MemberTier, ProjectItem } from '../types.ts';
+import type { ProjectItem, UserRole } from '../types.ts';
 
-export const VALID_MEMBER_TIERS: MemberTier[] = [
-  'admin_panel',
-  'club_member',
-  'general_viewer',
-  'website_manager',
-];
+export const VALID_ROLES: UserRole[] = ['admin', 'coordinator', 'member'];
 
-export function normalizeMemberTier(value: unknown): MemberTier {
-  if (
-    value === 'admin_panel' ||
-    value === 'club_member' ||
-    value === 'general_viewer' ||
-    value === 'website_manager'
-  ) {
-    return value;
-  }
-  return 'general_viewer';
+export function isValidRole(value: unknown): value is UserRole {
+  return value === 'admin' || value === 'coordinator' || value === 'member';
 }
 
-const TIER_SORT_ORDER: Record<MemberTier, number> = {
-  admin_panel: 0,
-  website_manager: 1,
-  club_member: 2,
-  general_viewer: 3,
+export function normalizeUserRole(value: unknown, fallbackTier?: unknown): UserRole {
+  if (value === 'admin' || value === 'coordinator' || value === 'member') {
+    return value;
+  }
+  if (fallbackTier === 'admin_panel' || fallbackTier === 'coordinator') {
+    return 'coordinator';
+  }
+  return 'member';
+}
+
+const ROLE_SORT_ORDER: Record<UserRole, number> = {
+  admin: 0,
+  coordinator: 1,
+  member: 2,
 };
 
 export const PRIMARY_SOCIAL_MEDIA_MANAGER_EMAIL = (
@@ -65,7 +61,7 @@ interface SyncFirebaseUserInput {
   avatarUrl: string | null;
 }
 
-export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<UserRecord> {
+export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<UserRecord | null> {
   try {
     await ensureSeeded();
 
@@ -81,6 +77,9 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
 
     if (existingByUid.length > 0) {
       const current = existingByUid[0];
+      const normalizedCurrentRole: UserRole = isPrimaryManager
+        ? 'admin'
+        : normalizeUserRole(current.role, current.memberTier);
       const hasCustomAvatar = Boolean(
         current.avatarUrl && !current.avatarUrl.startsWith('https://lh3.googleusercontent.com'),
       );
@@ -88,31 +87,30 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
         !hasCustomAvatar && input.avatarUrl && input.avatarUrl !== current.avatarUrl,
       );
       const shouldUpdateEmail = Boolean(normalizedEmail && normalizedEmail !== current.email.toLowerCase());
+      const needsRoleSync =
+        current.role !== normalizedCurrentRole ||
+        current.memberTier !== normalizedCurrentRole ||
+        !current.isClubMember;
       const needsManagerElevation =
         isPrimaryManager &&
         (current.role !== 'admin' ||
           !current.isClubMember ||
-          current.memberTier !== 'admin_panel' ||
           current.clubTitle === 'Student Contributor' ||
           current.clubTitle === 'Club Lead & Admin');
 
-      if (shouldUpdateAvatar || shouldUpdateEmail || needsManagerElevation) {
+      if (shouldUpdateAvatar || shouldUpdateEmail || needsRoleSync || needsManagerElevation) {
         const [updated] = await db
           .update(users)
           .set({
             email: normalizedEmail || current.email,
             avatarUrl: shouldUpdateAvatar ? input.avatarUrl : current.avatarUrl,
-            ...(isPrimaryManager
-              ? {
-                  memberTier: 'admin_panel',
-                  role: 'admin',
-                  isClubMember: true,
-                  clubTitle:
-                    current.clubTitle === 'Student Contributor' ||
-                    current.clubTitle === 'Club Lead & Admin'
-                      ? 'Admin & Social Media Manager'
-                      : current.clubTitle,
-                }
+            role: normalizedCurrentRole,
+            memberTier: normalizedCurrentRole,
+            isClubMember: true,
+            ...(isPrimaryManager &&
+            (current.clubTitle === 'Student Contributor' ||
+              current.clubTitle === 'Club Lead & Admin')
+              ? { clubTitle: 'Admin & Social Media Manager' }
               : {}),
           })
           .where(eq(users.id, current.id))
@@ -122,28 +120,38 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
       return current;
     }
 
-    const existingByEmail = await db
-      .select()
-      .from(users)
-      .where(sql`lower(${users.email}) = ${normalizedEmail}`)
-      .limit(1);
+    if (normalizedEmail) {
+      const existingByEmail = await db
+        .select()
+        .from(users)
+        .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+        .limit(1);
 
-    if (existingByEmail.length > 0) {
-      const existing = existingByEmail[0];
-      const [linked] = await db
-        .update(users)
-        .set({
-          uid: input.uid,
-          email: normalizedEmail,
-          avatarUrl: existing.avatarUrl ?? input.avatarUrl,
-          memberTier: isPrimaryManager ? 'admin_panel' : existing.memberTier,
-          role: isPrimaryManager ? 'admin' : existing.role,
-          isClubMember: isPrimaryManager ? true : existing.isClubMember,
-          clubTitle: isPrimaryManager ? 'Admin & Social Media Manager' : existing.clubTitle,
-        })
-        .where(eq(users.id, existing.id))
-        .returning();
-      return linked;
+      if (existingByEmail.length > 0) {
+        const existing = existingByEmail[0];
+        const linkedRole: UserRole = isPrimaryManager
+          ? 'admin'
+          : normalizeUserRole(existing.role, existing.memberTier);
+        const [linked] = await db
+          .update(users)
+          .set({
+            uid: input.uid,
+            email: normalizedEmail,
+            avatarUrl: existing.avatarUrl ?? input.avatarUrl,
+            memberTier: linkedRole,
+            role: linkedRole,
+            isClubMember: true,
+            clubTitle: isPrimaryManager ? 'Admin & Social Media Manager' : existing.clubTitle,
+          })
+          .where(eq(users.id, existing.id))
+          .returning();
+        return linked;
+      }
+    }
+
+    // Only auto-provision the primary Admin account; all other members must be added by an Admin.
+    if (!isPrimaryManager) {
+      return null;
     }
 
     const [created] = await db
@@ -155,26 +163,20 @@ export async function syncFirebaseUser(input: SyncFirebaseUserInput): Promise<Us
         avatarUrl: input.avatarUrl,
         branch: 'Media & Design',
         graduationYear: '2027',
-        clubTitle: isPrimaryManager ? 'Admin & Social Media Manager' : 'General Viewer',
-        bio: isPrimaryManager
-          ? 'Admin & Social Media Manager overseeing creative moderation, events, member access, and the Club Vault for MEDIA CLUB Collection.'
-          : 'Campus viewer and contributor at MEDIA CLUB Collection.',
-        memberTier: isPrimaryManager ? 'admin_panel' : 'general_viewer',
-        role: isPrimaryManager ? 'admin' : 'student',
-        isClubMember: isPrimaryManager,
+        clubTitle: 'Admin & Social Media Manager',
+        bio: 'Admin & Social Media Manager overseeing creative moderation, events, member access, and the Club Vault for MEDIA CLUB Collection.',
+        memberTier: 'admin',
+        role: 'admin',
+        isClubMember: true,
       })
       .onConflictDoUpdate({
         target: users.uid,
         set: {
           email: normalizedEmail,
-          ...(isPrimaryManager
-            ? {
-                memberTier: 'admin_panel',
-                role: 'admin',
-                isClubMember: true,
-                clubTitle: 'Admin & Social Media Manager',
-              }
-            : {}),
+          memberTier: 'admin',
+          role: 'admin',
+          isClubMember: true,
+          clubTitle: 'Admin & Social Media Manager',
         },
       })
       .returning();
@@ -474,33 +476,36 @@ export async function listCreators() {
     const countMap = new Map(creditCounts.map((r) => [r.userId, r.count]));
 
     return allUsers
-      .map((u) => ({
-        id: u.id,
-        uid: null,
-        name: u.name,
-        email: u.email,
-        avatarUrl: u.avatarUrl,
-        branch: u.branch,
-        graduationYear: u.graduationYear,
-        clubTitle: u.clubTitle,
-        bio: u.bio,
-        collegeId: u.collegeId,
-        portfolioUrl: u.portfolioUrl,
-        instagramUrl: u.instagramUrl,
-        linkedinUrl: u.linkedinUrl,
-        githubUrl: u.githubUrl,
-        memberTier: normalizeMemberTier(u.memberTier),
-        role: (u.role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
-        isClubMember: u.isClubMember,
-        isPrimaryManager: isPrimarySocialMediaManagerEmail(u.email),
-        createdAt: u.createdAt.toISOString(),
-        projectCount: countMap.get(u.id) ?? 0,
-      }))
+      .map((u) => {
+        const normalizedRole = isPrimarySocialMediaManagerEmail(u.email)
+          ? 'admin'
+          : normalizeUserRole(u.role, u.memberTier);
+        return {
+          id: u.id,
+          uid: u.uid ? 'linked' : null,
+          name: u.name,
+          email: u.email,
+          avatarUrl: u.avatarUrl,
+          branch: u.branch,
+          graduationYear: u.graduationYear,
+          clubTitle: u.clubTitle,
+          bio: u.bio,
+          collegeId: u.collegeId,
+          portfolioUrl: u.portfolioUrl,
+          instagramUrl: u.instagramUrl,
+          linkedinUrl: u.linkedinUrl,
+          githubUrl: u.githubUrl,
+          role: normalizedRole,
+          isClubMember: true,
+          isPrimaryManager: isPrimarySocialMediaManagerEmail(u.email),
+          createdAt: u.createdAt.toISOString(),
+          projectCount: countMap.get(u.id) ?? 0,
+        };
+      })
       .sort((a, b) => {
         if (a.isPrimaryManager !== b.isPrimaryManager) return a.isPrimaryManager ? -1 : 1;
-        const tierDiff = TIER_SORT_ORDER[a.memberTier] - TIER_SORT_ORDER[b.memberTier];
-        if (tierDiff !== 0) return tierDiff;
-        if ((a.role === 'admin') !== (b.role === 'admin')) return a.role === 'admin' ? -1 : 1;
+        const roleDiff = ROLE_SORT_ORDER[a.role] - ROLE_SORT_ORDER[b.role];
+        if (roleDiff !== 0) return roleDiff;
         return a.name.localeCompare(b.name);
       });
   } catch (error) {
@@ -548,9 +553,10 @@ export async function getCreatorPortfolio(userId: number, canViewRawDrive: boole
         instagramUrl: userRow.instagramUrl,
         linkedinUrl: userRow.linkedinUrl,
         githubUrl: userRow.githubUrl,
-        memberTier: normalizeMemberTier(userRow.memberTier),
-        role: (userRow.role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
-        isClubMember: userRow.isClubMember,
+        role: isPrimarySocialMediaManagerEmail(userRow.email)
+          ? ('admin' as UserRole)
+          : normalizeUserRole(userRow.role, userRow.memberTier),
+        isClubMember: true,
         isPrimaryManager: isPrimarySocialMediaManagerEmail(userRow.email),
         createdAt: userRow.createdAt.toISOString(),
         projectCount: creditedProjects.length,
@@ -745,9 +751,10 @@ export async function updateOwnUserProfile(userId: number, patch: UserCardProfil
       instagramUrl: updated.instagramUrl,
       linkedinUrl: updated.linkedinUrl,
       githubUrl: updated.githubUrl,
-      memberTier: normalizeMemberTier(updated.memberTier),
-      role: (updated.role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
-      isClubMember: updated.isClubMember,
+      role: isPrimarySocialMediaManagerEmail(updated.email)
+        ? ('admin' as UserRole)
+        : normalizeUserRole(updated.role, updated.memberTier),
+      isClubMember: true,
       isPrimaryManager: isPrimarySocialMediaManagerEmail(updated.email),
       createdAt: updated.createdAt.toISOString(),
     };
@@ -760,11 +767,10 @@ export async function updateOwnUserProfile(userId: number, patch: UserCardProfil
 export async function updateUserPermissionsByAdmin(
   userId: number,
   patch: UserCardProfilePatch & {
-    memberTier?: MemberTier;
-    isClubMember?: boolean;
-    role?: 'student' | 'admin';
+    role?: UserRole;
     clubTitle?: string;
   },
+  actingUserId?: number,
 ) {
   try {
     await ensureSeeded();
@@ -773,33 +779,21 @@ export async function updateUserPermissionsByAdmin(
     if (!existing) return null;
 
     const isPrimary = isPrimarySocialMediaManagerEmail(existing.email);
-    if (
-      isPrimary &&
-      (patch.role === 'student' ||
-        patch.isClubMember === false ||
-        (patch.memberTier !== undefined && patch.memberTier !== 'admin_panel'))
-    ) {
+    if (isPrimary && patch.role !== undefined && patch.role !== 'admin') {
       throw new ProtectedAccountError(
-        'Primary Social Media Manager credentials cannot be revoked or downgraded.',
+        'Primary Admin role cannot be downgraded or revoked.',
       );
+    }
+    if (actingUserId && actingUserId === userId && patch.role !== undefined && patch.role !== 'admin') {
+      throw new ProtectedAccountError('You cannot downgrade your own Admin role.');
     }
 
     const updateValues: Partial<typeof users.$inferInsert> = {};
-    if (patch.memberTier !== undefined) {
-      updateValues.memberTier = patch.memberTier;
-      if (patch.memberTier === 'admin_panel' || patch.memberTier === 'website_manager') {
-        updateValues.isClubMember = true;
-        if (patch.role === undefined) updateValues.role = 'admin';
-      } else if (patch.memberTier === 'club_member') {
-        updateValues.isClubMember = true;
-        if (patch.role === undefined) updateValues.role = 'student';
-      } else if (patch.memberTier === 'general_viewer') {
-        updateValues.isClubMember = false;
-        if (patch.role === undefined) updateValues.role = 'student';
-      }
+    if (patch.role !== undefined) {
+      updateValues.role = patch.role;
+      updateValues.memberTier = patch.role;
+      updateValues.isClubMember = true;
     }
-    if (patch.isClubMember !== undefined) updateValues.isClubMember = patch.isClubMember;
-    if (patch.role !== undefined) updateValues.role = patch.role;
     if (patch.clubTitle !== undefined) updateValues.clubTitle = patch.clubTitle;
     if (patch.name !== undefined) updateValues.name = patch.name;
     if (patch.branch !== undefined) updateValues.branch = patch.branch;
@@ -819,9 +813,12 @@ export async function updateUserPermissionsByAdmin(
       .returning();
 
     if (!updated) return null;
+    const finalRole: UserRole = isPrimary
+      ? 'admin'
+      : normalizeUserRole(updated.role, updated.memberTier);
     return {
       id: updated.id,
-      uid: null,
+      uid: updated.uid ? 'linked' : null,
       name: updated.name,
       email: updated.email,
       avatarUrl: updated.avatarUrl,
@@ -834,9 +831,8 @@ export async function updateUserPermissionsByAdmin(
       instagramUrl: updated.instagramUrl,
       linkedinUrl: updated.linkedinUrl,
       githubUrl: updated.githubUrl,
-      memberTier: normalizeMemberTier(updated.memberTier),
-      role: (updated.role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
-      isClubMember: updated.isClubMember,
+      role: finalRole,
+      isClubMember: true,
       isPrimaryManager: isPrimary,
       createdAt: updated.createdAt.toISOString(),
     };
@@ -852,7 +848,7 @@ export async function updateUserPermissionsByAdmin(
 export async function createMemberByAdmin(input: {
   name: string;
   email: string;
-  memberTier: MemberTier;
+  role: 'member' | 'coordinator';
   clubTitle: string;
   collegeId: string | null;
   branch: string;
@@ -875,19 +871,15 @@ export async function createMemberByAdmin(input: {
       .limit(1);
 
     if (existing.length > 0) {
-      throw new Error('A member with this email already exists. Edit their card in the list below.');
+      throw new Error('A member with this email already exists in the roster.');
     }
-
-    const isAdminTier =
-      input.memberTier === 'admin_panel' || input.memberTier === 'website_manager';
-    const isClubMemberTier = isAdminTier || input.memberTier === 'club_member';
 
     const [created] = await db
       .insert(users)
       .values({
         name: input.name,
         email: normalizedEmail,
-        memberTier: input.memberTier,
+        memberTier: input.role,
         clubTitle: input.clubTitle,
         collegeId: input.collegeId,
         branch: input.branch,
@@ -898,8 +890,8 @@ export async function createMemberByAdmin(input: {
         instagramUrl: input.instagramUrl,
         linkedinUrl: input.linkedinUrl,
         githubUrl: input.githubUrl,
-        role: isAdminTier ? 'admin' : 'student',
-        isClubMember: isClubMemberTier,
+        role: input.role,
+        isClubMember: true,
       })
       .returning();
 
@@ -918,9 +910,8 @@ export async function createMemberByAdmin(input: {
       instagramUrl: created.instagramUrl,
       linkedinUrl: created.linkedinUrl,
       githubUrl: created.githubUrl,
-      memberTier: normalizeMemberTier(created.memberTier),
-      role: (created.role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
-      isClubMember: created.isClubMember,
+      role: normalizeUserRole(created.role, created.memberTier),
+      isClubMember: true,
       isPrimaryManager: isPrimarySocialMediaManagerEmail(created.email),
       createdAt: created.createdAt.toISOString(),
       projectCount: 0,
@@ -934,13 +925,16 @@ export async function createMemberByAdmin(input: {
   }
 }
 
-export async function deleteMemberByAdmin(userId: number) {
+export async function deleteMemberByAdmin(userId: number, actingUserId?: number) {
   try {
     await ensureSeeded();
     const [existing] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     if (!existing) return false;
     if (isPrimarySocialMediaManagerEmail(existing.email)) {
-      throw new ProtectedAccountError('Primary Social Media Manager account cannot be deleted.');
+      throw new ProtectedAccountError('The Primary Admin account cannot be removed.');
+    }
+    if (actingUserId && actingUserId === userId) {
+      throw new ProtectedAccountError('You cannot remove your own account while signed in.');
     }
     const deleted = await db
       .delete(users)
@@ -952,7 +946,7 @@ export async function deleteMemberByAdmin(userId: number) {
       throw error;
     }
     console.error('Failed to delete member:', error);
-    throw new Error('Could not delete member.', { cause: error });
+    throw new Error('Could not remove member.', { cause: error });
   }
 }
 

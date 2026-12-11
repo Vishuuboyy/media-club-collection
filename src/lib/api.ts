@@ -2,9 +2,9 @@ import { authFetch, optionalAuthFetch } from './firebase.ts';
 import type {
   ArchiveStats,
   EventSummary,
-  MemberTier,
   ProjectItem,
   UserProfile,
+  UserRole,
   VaultAssetItem,
 } from '../types.ts';
 
@@ -185,8 +185,8 @@ export async function createAdminUser(
   payload: ProfileCardPatch & {
     name: string;
     email: string;
-    memberTier: MemberTier;
-    clubTitle: string;
+    role: 'member' | 'coordinator';
+    clubTitle?: string;
   },
 ): Promise<UserProfile> {
   const res = await authFetch('/api/admin/users', {
@@ -200,9 +200,7 @@ export async function createAdminUser(
 export async function patchAdminUser(
   id: number,
   patch: ProfileCardPatch & {
-    memberTier?: MemberTier;
-    isClubMember?: boolean;
-    role?: 'student' | 'admin';
+    role?: UserRole;
     clubTitle?: string;
   },
 ): Promise<UserProfile> {

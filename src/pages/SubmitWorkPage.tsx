@@ -35,7 +35,16 @@ interface CreditDraft {
 }
 
 export function SubmitWorkPage() {
-  const { profile, loading: authLoading, signingIn, isAdmin, signIn } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    accessDeniedError,
+    loading: authLoading,
+    signingIn,
+    isAdmin,
+    signIn,
+    signOut,
+  } = useAuth();
   const { showToast } = useToast();
 
   const [events, setEvents] = useState<EventSummary[]>([]);
@@ -194,22 +203,34 @@ export function SubmitWorkPage() {
           </div>
           <div className="space-y-2">
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-white">
-              Sign in to Submit Your Work
+              {firebaseUser ? 'Club Membership Required' : 'Sign in to Submit Your Work'}
             </h1>
             <p className="text-sm text-[#DFB4BA] max-w-md mx-auto leading-relaxed">
-              College contributors must sign in before uploading posters, aftermovies, or event
-              photography. All submissions enter the Admin Moderation Queue before publication.
+              {firebaseUser
+                ? accessDeniedError ||
+                  'Only registered Media Club Members, Coordinators, and Admins can submit works. Ask an Admin to add your email under Manage Members.'
+                : 'Media Club Members, Coordinators, and Admins must sign in before uploading posters, aftermovies, or event photography. Public visitors can freely browse the showcase without logging in.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => signIn().catch(() => showToast('Sign-in cancelled.', 'error'))}
-            disabled={signingIn}
-            className="glass-cta-crimson inline-flex items-center gap-2 px-6 py-3 rounded-full text-white text-sm font-semibold cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>{signingIn ? 'Signing in...' : 'Sign In with Google'}</span>
-          </button>
+          {!firebaseUser ? (
+            <button
+              type="button"
+              onClick={() => signIn().catch(() => showToast('Sign-in cancelled.', 'error'))}
+              disabled={signingIn}
+              className="glass-cta-crimson inline-flex items-center gap-2 px-6 py-3 rounded-full text-white text-sm font-semibold cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>{signingIn ? 'Signing in...' : 'Sign In with Google'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="glass-cta-frost inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer"
+            >
+              <span>Sign Out ({firebaseUser.email})</span>
+            </button>
+          )}
         </div>
       </div>
     );

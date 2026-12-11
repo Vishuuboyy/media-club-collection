@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Crop, Upload, X } from 'lucide-react';
-import { MEMBER_TIERS, type MemberTier, type UserProfile } from '../types.ts';
+import { USER_ROLES, type UserProfile, type UserRole } from '../types.ts';
 import { patchAdminUser, updateMyProfile, uploadPreviewImage } from '../lib/api.ts';
 import { useToast } from '../context/ToastContext.tsx';
 import { PortraitCropper } from './PortraitCropper.tsx';
@@ -21,7 +21,7 @@ export function EditIdCardModal({
   const { showToast } = useToast();
   const [name, setName] = useState('');
   const [clubTitle, setClubTitle] = useState('');
-  const [memberTier, setMemberTier] = useState<MemberTier>('club_member');
+  const [role, setRole] = useState<UserRole>('member');
   const [collegeId, setCollegeId] = useState('');
   const [branch, setBranch] = useState('');
   const [graduationYear, setGraduationYear] = useState('');
@@ -51,7 +51,7 @@ export function EditIdCardModal({
     }
     setName(target.name ?? '');
     setClubTitle(target.clubTitle ?? '');
-    setMemberTier(target.memberTier ?? 'general_viewer');
+    setRole(target.role ?? 'member');
     setCollegeId(target.collegeId ?? '');
     setBranch(target.branch ?? '');
     setGraduationYear(target.graduationYear ?? '');
@@ -144,7 +144,7 @@ export function EditIdCardModal({
         ? await patchAdminUser(target.id, {
             ...basePatch,
             clubTitle: clubTitle.trim() || target.clubTitle,
-            ...(target.isPrimaryManager ? {} : { memberTier }),
+            ...(target.isPrimaryManager ? {} : { role }),
           })
         : await updateMyProfile(basePatch);
 
@@ -304,19 +304,19 @@ export function EditIdCardModal({
             {isAdminEdit && (
               <>
                 <div className="space-y-1 sm:col-span-3">
-                  <label htmlFor="card-tier" className="text-xs text-[#F0C8CE] block">
-                    Club Category / Tier
+                  <label htmlFor="card-role-select" className="text-xs text-[#F0C8CE] block">
+                    Club Role
                   </label>
                   <select
-                    id="card-tier"
-                    value={memberTier}
+                    id="card-role-select"
+                    value={role}
                     disabled={Boolean(target.isPrimaryManager)}
-                    onChange={(e) => setMemberTier(e.target.value as MemberTier)}
+                    onChange={(e) => setRole(e.target.value as UserRole)}
                     className="w-full px-3.5 py-2 rounded-xl bg-[#220307] border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] disabled:opacity-65"
                   >
-                    {MEMBER_TIERS.map((tier) => (
-                      <option key={tier.id} value={tier.id}>
-                        {tier.label}
+                    {USER_ROLES.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.label}
                       </option>
                     ))}
                   </select>
@@ -324,14 +324,14 @@ export function EditIdCardModal({
 
                 <div className="space-y-1 sm:col-span-3">
                   <label htmlFor="card-role" className="text-xs text-[#F0C8CE] block">
-                    Club Role / Title (Front Panel)
+                    Display Title (Front Panel)
                   </label>
                   <input
                     id="card-role"
                     type="text"
                     value={clubTitle}
                     onChange={(e) => setClubTitle(e.target.value)}
-                    placeholder="e.g., Male Coordinator, Female Coordinator, Photographer, Website Manager"
+                    placeholder="e.g., Coordinator, Photographer, Video Editor, Graphic Designer"
                     className="w-full px-3.5 py-2 rounded-xl bg-[#220307]/85 border border-[#FFF6F7]/15 text-sm text-[#FFF6F7] placeholder:text-[#DFB4BA]/55"
                   />
                 </div>

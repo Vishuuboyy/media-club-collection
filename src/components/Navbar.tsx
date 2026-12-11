@@ -7,7 +7,7 @@ import { CreatorAvatar } from './CreatorAvatar.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 
 export function Navbar() {
-  const { profile, loading, signingIn, isAdmin, isClubMember, signIn, signOut } = useAuth();
+  const { firebaseUser, profile, loading, signingIn, isAdmin, signIn, signOut } = useAuth();
   const { showToast } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -123,12 +123,12 @@ export function Navbar() {
                     <p className="text-xs text-[#DFB4BA] truncate mt-0.5">{profile.email}</p>
                     <p className="text-xs text-[#FF6B73] font-medium mt-1.5">
                       {profile.isPrimaryManager
-                        ? 'Social Media Manager · Full Admin'
-                        : isAdmin
-                          ? 'Admin · Verified Club Member'
-                          : isClubMember
-                            ? 'Verified Media Club Member'
-                            : 'Student Contributor'}
+                        ? 'Primary Admin'
+                        : profile.role === 'admin'
+                          ? 'Admin'
+                          : profile.role === 'coordinator'
+                            ? 'Coordinator'
+                            : 'Member'}
                     </p>
                   </div>
                   <div className="pt-2 flex flex-col gap-1">
@@ -160,6 +160,16 @@ export function Navbar() {
                 </div>
               )}
             </div>
+          ) : firebaseUser ? (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full glass-cta-frost text-[#FFF6F7] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+              title={firebaseUser.email ?? 'Signed in without club role'}
+            >
+              <LogOut className="w-3.5 h-3.5 text-[#FF6B73]" />
+              <span>Sign Out</span>
+            </button>
           ) : (
             <button
               type="button"

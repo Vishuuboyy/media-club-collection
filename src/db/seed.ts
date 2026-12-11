@@ -41,16 +41,16 @@ async function ensureDatabaseSchema(): Promise<void> {
       avatar_url TEXT,
       branch TEXT NOT NULL DEFAULT 'Media & Design',
       graduation_year TEXT NOT NULL DEFAULT '2027',
-      club_title TEXT NOT NULL DEFAULT 'Contributor',
+      club_title TEXT NOT NULL DEFAULT 'Club Member',
       bio TEXT NOT NULL DEFAULT '',
       college_id TEXT,
       portfolio_url TEXT,
       instagram_url TEXT,
       linkedin_url TEXT,
       github_url TEXT,
-      member_tier TEXT NOT NULL DEFAULT 'general_viewer',
-      role TEXT NOT NULL DEFAULT 'student',
-      is_club_member BOOLEAN NOT NULL DEFAULT FALSE,
+      member_tier TEXT NOT NULL DEFAULT 'member',
+      role TEXT NOT NULL DEFAULT 'member',
+      is_club_member BOOLEAN NOT NULL DEFAULT TRUE,
       created_at TIMESTAMP NOT NULL DEFAULT NOW()
     );
 

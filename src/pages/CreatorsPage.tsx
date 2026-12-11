@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Code2, Edit3, Shield, Users, Eye } from 'lucide-react';
+import { Award, Edit3, Shield, Users } from 'lucide-react';
 import { fetchCreators } from '../lib/api.ts';
-import type { MemberTier, UserProfile } from '../types.ts';
+import type { UserProfile, UserRole } from '../types.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { MemberIdCardGallery } from '../components/MemberIdCardGallery.tsx';
 import { EditIdCardModal } from '../components/EditIdCardModal.tsx';
 
-type TierFilter = 'all' | MemberTier;
+type RoleFilter = 'all' | UserRole;
 
 const SECTION_CONFIG: Array<{
-  id: MemberTier;
+  id: UserRole;
   code: string;
   title: string;
   italicWord: string;
@@ -20,18 +20,29 @@ const SECTION_CONFIG: Array<{
   accent?: boolean;
 }> = [
   {
-    id: 'admin_panel',
-    code: '01 · Core Leadership',
-    title: 'Admin Panel &',
-    italicWord: 'Coordinators',
+    id: 'admin',
+    code: '01 · Club Leadership',
+    title: 'Club',
+    italicWord: 'Admins',
     subtitle:
-      'The 3-member leadership panel: Admin & Social Media Manager alongside the Male and Female Club Coordinators.',
+      'Platform administrators overseeing archive curation, event collections, member access, and the Club Vault.',
     columns: 3,
     icon: Shield,
+    accent: true,
   },
   {
-    id: 'club_member',
-    code: '02 · Verified Studio Crew',
+    id: 'coordinator',
+    code: '02 · Production Leads',
+    title: 'Club',
+    italicWord: 'Coordinators',
+    subtitle:
+      'Coordinators directing shoots, post-production workflows, event coverage, and creative direction.',
+    columns: 3,
+    icon: Award,
+  },
+  {
+    id: 'member',
+    code: '03 · Verified Studio Crew',
     title: 'Club',
     italicWord: 'Members',
     subtitle:
@@ -39,33 +50,12 @@ const SECTION_CONFIG: Array<{
     columns: 4,
     icon: Users,
   },
-  {
-    id: 'general_viewer',
-    code: '03 · Campus Community',
-    title: 'General',
-    italicWord: 'Viewers',
-    subtitle:
-      'Students and campus contributors exploring the public archive and submitting creative works for review.',
-    columns: 4,
-    icon: Eye,
-  },
-  {
-    id: 'website_manager',
-    code: 'Bonus · Platform Engineering',
-    title: 'Website',
-    italicWord: 'Manager',
-    subtitle:
-      'Dedicated digital platform steward maintaining the MEDIA CLUB Collection showcase, database, and deployments.',
-    columns: 3,
-    icon: Code2,
-    accent: true,
-  },
 ];
 
 export function CreatorsPage() {
   const { profile, isAdmin, refreshProfile } = useAuth();
   const [creators, setCreators] = useState<UserProfile[]>([]);
-  const [filter, setFilter] = useState<TierFilter>('all');
+  const [filter, setFilter] = useState<RoleFilter>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editingTarget, setEditingTarget] = useState<UserProfile | null>(null);
@@ -99,8 +89,8 @@ export function CreatorsPage() {
     }
   };
 
-  const countByTier = (tier: MemberTier) =>
-    creators.filter((c) => c.memberTier === tier).length;
+  const countByRole = (role: UserRole) =>
+    creators.filter((c) => c.role === role).length;
 
   const sectionsToRender =
     filter === 'all'
@@ -112,7 +102,7 @@ export function CreatorsPage() {
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-8 mb-12 border-b border-[#FFF6F7]/14">
         <div className="space-y-2">
           <p className="text-xs font-mono tracking-[0.2em] text-[#FF6B73] uppercase">
-            Our Collective · Segregated Roster
+            Our Collective · Club Roster
           </p>
           <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold text-white tracking-tight leading-[1.05]">
             Meet the crew{' '}
@@ -121,8 +111,8 @@ export function CreatorsPage() {
             </span>
           </h1>
           <p className="text-sm text-[#DFB4BA] max-w-xl pt-1">
-            Organized into Admin Panel &amp; Coordinators, Club Members, General Viewers, and our
-            Website Manager. Click or tap any hanging pass to flip for College ID and socials.
+            Organized into Admins, Coordinators, and verified Club Members. Click or tap any
+            hanging pass to flip for College ID and social links.
           </p>
         </div>
 
@@ -144,7 +134,7 @@ export function CreatorsPage() {
                 className="glass-cta-crimson inline-flex items-center gap-2 px-4 py-2 rounded-full text-white text-xs font-semibold whitespace-nowrap"
               >
                 <Shield className="w-3.5 h-3.5" />
-                <span>Manage Roster</span>
+                <span>Manage Members</span>
               </Link>
             )}
           </div>
@@ -153,10 +143,9 @@ export function CreatorsPage() {
             {(
               [
                 { id: 'all', label: `All (${creators.length})` },
-                { id: 'admin_panel', label: `Admin & Coordinators (${countByTier('admin_panel')})` },
-                { id: 'club_member', label: `Club Members (${countByTier('club_member')})` },
-                { id: 'general_viewer', label: `General Viewers (${countByTier('general_viewer')})` },
-                { id: 'website_manager', label: `Website Manager (${countByTier('website_manager')})` },
+                { id: 'admin', label: `Admins (${countByRole('admin')})` },
+                { id: 'coordinator', label: `Coordinators (${countByRole('coordinator')})` },
+                { id: 'member', label: `Members (${countByRole('member')})` },
               ] as const
             ).map((tab) => (
               <button
@@ -194,7 +183,7 @@ export function CreatorsPage() {
       ) : (
         <div className="space-y-20">
           {sectionsToRender.map((section) => {
-            const members = creators.filter((c) => c.memberTier === section.id);
+            const members = creators.filter((c) => c.role === section.id);
             const Icon = section.icon;
             return (
               <section
@@ -231,8 +220,8 @@ export function CreatorsPage() {
                     </p>
                     <p className="text-xs text-[#DFB4BA]">
                       {isAdmin
-                        ? 'Open Admin Panel → Members to add or assign someone to this category.'
-                        : 'Members in this category will appear here once assigned by the club admin.'}
+                        ? 'Open Admin Dashboard → Manage Members to add or assign someone to this role.'
+                        : 'Members in this role will appear here once added by the club admin.'}
                     </p>
                   </div>
                 ) : (

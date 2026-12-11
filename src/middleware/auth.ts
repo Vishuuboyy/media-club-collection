@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { syncFirebaseUser } from '../db/queries.ts';
+import { isValidRole, syncFirebaseUser } from '../db/queries.ts';
 import type { UserRecord } from '../db/schema.ts';
 
 export interface AuthRequest extends Request {
@@ -31,13 +31,16 @@ export const optionalAuth = async (
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     req.firebaseUser = decoded;
-    req.dbUser = await syncFirebaseUser({
+    const synced = await syncFirebaseUser({
       uid: decoded.uid,
-      email: decoded.email ?? `${decoded.uid}@frame.campus`,
+      email: decoded.email ?? '',
       emailVerified: decoded.email_verified === true,
-      name: decoded.name ?? decoded.email?.split('@')[0] ?? 'Student Creator',
+      name: decoded.name ?? decoded.email?.split('@')[0] ?? 'Media Club Member',
       avatarUrl: decoded.picture ?? null,
     });
+    if (synced && isValidRole(synced.role)) {
+      req.dbUser = synced;
+    }
   } catch (error) {
     console.error('Optional auth token verification failed:', error);
   }
@@ -57,13 +60,21 @@ export const requireAuth = async (
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     req.firebaseUser = decoded;
-    req.dbUser = await syncFirebaseUser({
+    const synced = await syncFirebaseUser({
       uid: decoded.uid,
-      email: decoded.email ?? `${decoded.uid}@frame.campus`,
+      email: decoded.email ?? '',
       emailVerified: decoded.email_verified === true,
-      name: decoded.name ?? decoded.email?.split('@')[0] ?? 'Student Creator',
+      name: decoded.name ?? decoded.email?.split('@')[0] ?? 'Media Club Member',
       avatarUrl: decoded.picture ?? null,
     });
+    if (!synced || !isValidRole(synced.role)) {
+      res.status(403).json({
+        error:
+          'Your email is not on the Media Club roster. Ask an Admin to add your email under Manage Members.',
+      });
+      return;
+    }
+    req.dbUser = synced;
     next();
   } catch (error) {
     console.error('Auth verification failed:', error);
@@ -76,12 +87,10 @@ export const requireClubMember = (
   res: Response,
   next: NextFunction,
 ): void => {
-  if (!req.dbUser) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  if (!req.dbUser.isClubMember && req.dbUser.role !== 'admin') {
-    res.status(403).json({ error: 'Access restricted to verified Media Club Members.' });
+  if (!req.dbUser || !isValidRole(req.dbUser.role)) {
+    res.status(403).json({
+      error: 'Access restricted to verified Media Club members, coordinators, and admins.',
+    });
     return;
   }
   next();
